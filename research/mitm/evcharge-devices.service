@@ -1,0 +1,7 @@
+[Unit]
+Description=evcharge fetch device locations from platform
+
+[Service]
+Type=oneshot
+User=mitm
+ExecStart=/usr/bin/python3 /opt/mitm/fetch_devices.py

@@ -1,0 +1,6 @@
+[Unit]
+Description=evcharge token renewal (trigger mini program re-login, capture via mitmproxy)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/evcharge-renew.sh

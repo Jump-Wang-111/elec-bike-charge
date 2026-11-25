@@ -1,0 +1,15 @@
+[Unit]
+Description=evcharge WeChat (secondary account) on virtual display
+Requires=evcharge-xvfb.service
+After=evcharge-xvfb.service
+
+[Service]
+User=wxuser
+Environment=DISPLAY=:99
+WorkingDirectory=/home/wxuser
+ExecStart=/usr/bin/dbus-run-session -- /opt/wechat/wechat
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

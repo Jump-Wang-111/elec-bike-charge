@@ -1,0 +1,11 @@
+[Unit]
+Description=evcharge virtual display for WeChat
+
+[Service]
+User=wxuser
+ExecStart=/usr/bin/Xvfb :99 -screen 0 1280x800x24 -nolisten tcp -ac
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

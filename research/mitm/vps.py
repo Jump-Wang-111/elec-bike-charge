@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""连接公网服务器(NAT VPS, 密码登录)执行操作。凭据从 research/deploy_server.py 读取, 这里不重复保存。
+
+用法(在项目根目录执行; 带远程路径参数时前面要加 MSYS_NO_PATHCONV=1, 见 main 里的说明):
+  MSYS_NO_PATHCONV=1 python -I research/mitm/vps.py mput /opt/mitm/_staging research/mitm/a.py research/mitm/b.py
+  python -I research/mitm/vps.py run "<命令>"           执行一条命令
+  python -I research/mitm/vps.py sh  <本地脚本> [参数...]    上传到 /tmp 后用 bash 执行(自动去掉 Windows 换行符); 参数原样传给脚本
+  python -I research/mitm/vps.py put <本地文件> <服务器路径>
+  python -I research/mitm/vps.py mput <服务器目录> <本地文件>...     一次上传多个文件到同一目录
+  python -I research/mitm/vps.py get <服务器路径> <本地文件>
+
+主机密钥: 第一次连接时把指纹记到 mitm/_vps_hostkey.txt, 之后每次连接都核对,
+不一致就在发送密码之前断开。
+密码错误时直接退出, 不重试; 网络超时也不自动重试 —— 服务器上有 fail2ban, 连续认证失败会被封禁。
+
+退出码: 0 成功; 1 远程命令失败; 2 密码被拒; 3 连不上; 4 主机密钥与记录不一致
+"""
+import base64
+import hashlib
+import os
+import re
+import shlex
+import sys
+import paramiko
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.stdout.reconfigure(encoding='utf-8')      # 输出里有中文, 统一按 UTF-8 输出
+CRED = os.path.join(HERE, '..', 'deploy_server.py')
+PIN = os.path.join(HERE, '_vps_hostkey.txt')
+
+m = re.search(r'^HOST = "(.*)"\nSSH_PORT = (\d+)\nUSER = "(.*)"\nPWD = "(.*)"$',
+              open(CRED, encoding='utf-8').read(), re.M)
+if not m:
+    print('读不到连接信息:', CRED)
+    sys.exit(3)
+HOST, PORT, USER, PWD = m.group(1), int(m.group(2)), m.group(3), m.group(4)
+
+
+def fingerprint(key):
+    return key.get_name() + ' ' + base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip('=')
+
+
+class Pinned(paramiko.MissingHostKeyPolicy):
+    """只接受记录过的主机密钥; 没有记录时(第一次)记下来"""
+
+    def __init__(self):
+        self.first_time = not os.path.exists(PIN)
+
+    def missing_host_key(self, client, hostname, key):
+        fp = fingerprint(key)
+        if self.first_time:
+            open(PIN, 'w', encoding='utf-8').write(fp + '\n')
+            print('[第一次连接, 已记录主机密钥指纹] ' + fp)
+        elif open(PIN, encoding='utf-8').read().strip() != fp:
+            raise paramiko.SSHException('主机密钥与记录的不一致: ' + fp)
+        client.get_host_keys().add(hostname, key.get_name(), key)
+
+
+def main():
+    cmd, a = sys.argv[1], sys.argv[2:]
+    # Git Bash 会把以 / 开头的参数改写成 Windows 路径(如 /opt/x -> C:/Program Files/Git/opt/x)。
+    # 远程路径被改写后会在服务器上写到错误的位置, 所以这里直接拒绝, 并提示关闭路径改写
+    remote_args = {'put': a[1:2], 'get': a[:1], 'mput': a[:1]}.get(cmd, [])
+    if any(re.match(r'^[A-Za-z]:', p) for p in remote_args):
+        print('远程路径被 Git Bash 改写成了 Windows 路径:', remote_args,
+              '\n请在命令前面加 MSYS_NO_PATHCONV=1 再执行。')
+        sys.exit(1)
+    c = paramiko.SSHClient()
+    c.set_missing_host_key_policy(Pinned())
+    try:
+        c.connect(HOST, PORT, USER, PWD, timeout=25, banner_timeout=30, auth_timeout=30,
+                  allow_agent=False, look_for_keys=False)
+    except paramiko.AuthenticationException:
+        print('密码被拒绝。不再重试。')
+        sys.exit(2)
+    except paramiko.SSHException as e:
+        if '主机密钥' in str(e):
+            print(e)
+            sys.exit(4)
+        print('连接失败:', e)
+        sys.exit(3)
+    except OSError as e:
+        print('连接失败:', e)
+        sys.exit(3)
+    try:
+        if cmd == 'put':
+            sftp = c.open_sftp()
+            sftp.put(a[0], a[1])
+            sftp.close()
+            print('已上传', a[0], '->', a[1])
+        elif cmd == 'mput':
+            sftp = c.open_sftp()
+            try:
+                sftp.mkdir(a[0])                 # 目录不存在就建; 已存在时报错可忽略
+            except OSError:
+                pass
+            for f in a[1:]:
+                remote = a[0].rstrip('/') + '/' + os.path.basename(f)
+                sftp.put(f, remote)
+                print('已上传', f, '->', remote)
+            sftp.close()
+        elif cmd == 'get':
+            sftp = c.open_sftp()
+            sftp.get(a[0], a[1])
+            sftp.close()
+            print('已下载', a[0], '->', a[1], os.path.getsize(a[1]), '字节')
+        elif cmd == 'run':
+            code = exec_cmd(c, a[0])
+            sys.exit(code)
+        elif cmd == 'sh':
+            # 脱离本连接运行(setsid): 连接中断也不会让脚本停在半路。输出写进日志, 退出码写进 .rc;
+            # 连接还在时就等它结束并把日志读回来; 中断了可以重连后查看 /tmp/evcharge_<名字>.log 和 .rc
+            remote = '/tmp/evcharge_' + os.path.basename(a[0])
+            log, rc_file = remote + '.log', remote + '.rc'
+            args = ' '.join(shlex.quote(x) for x in a[1:])      # 脚本名后面的参数原样传给远程脚本
+            sftp = c.open_sftp()
+            sftp.put(a[0], remote)
+            sftp.close()
+            code = exec_cmd(c, (
+                "sed -i 's/\\r$//' {r} && rm -f {log} {rc} && "
+                "(setsid bash -c 'bash {r} {args} > {log} 2>&1; echo $? > {rc}' < /dev/null &) && "
+                # 等待期间每 20 秒输出一个点: 远程脚本的输出都写进日志, 连接上长时间没有数据会被断开
+                "n=0; while [ ! -f {rc} ]; do sleep 1; n=$((n+1)); [ $((n % 20)) -eq 0 ] && echo -n .; done; "
+                "echo; cat {log}; c=$(cat {rc}); "
+                "rm -f {r} {log} {rc}; exit $c").format(r=remote, log=log, rc=rc_file, args=args))
+            sys.exit(code)
+        else:
+            print(__doc__)
+            sys.exit(1)
+    finally:
+        c.close()
+
+
+def exec_cmd(c, command):
+    _, out, err = c.exec_command(command, timeout=600)      # 远程命令连续 10 分钟没有输出才断开
+    o = out.read().decode('utf-8', 'replace')
+    e = err.read().decode('utf-8', 'replace')
+    code = out.channel.recv_exit_status()
+    sys.stdout.write(o)
+    if e:
+        sys.stdout.write('[stderr] ' + e)
+    return code
+
+
+main()

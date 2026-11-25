@@ -1,0 +1,10 @@
+[Unit]
+Description=run evcharge-devices every 2 hours
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=2h
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

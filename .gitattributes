@@ -1,0 +1,11 @@
+# 文本文件在版本记录里的换行符一律是 LF, 检出到本机时也是 LF(eol=lf)。服务器上的脚本(Linux)和本机的脚本都是 LF。
+# Windows 版 Git 默认会在检出时改成 CRLF, 那样传到服务器上脚本就跑不起来; Windows 上用 Python 文本模式改文件
+# 也会变成 CRLF(2026-11-24、11-25 都发生过)
+* text=auto eol=lf
+*.bat text eol=crlf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.mbtiles binary
+*.apk binary
+*.jar binary

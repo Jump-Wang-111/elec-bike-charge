@@ -1,0 +1,13 @@
+[Unit]
+Description=evcharge: redirect platform traffic to local mitmproxy
+After=network-online.target docker.service
+Wants=network-online.target
+Before=evcharge-mitm.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/evcharge-iptables.sh
+
+[Install]
+WantedBy=multi-user.target

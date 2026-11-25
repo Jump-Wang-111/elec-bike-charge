@@ -1,0 +1,171 @@
+# 车充安充电桩平台 API 逆向文档
+
+> 2026-11-19 通过解密微信小程序包(wxapkg) + 进程内存分析获得，已实测验证。
+
+## 基础信息
+
+- API基地址: `https://mini.99cda.com/cda-mini-program/`
+- 运营商: 车充安（北京充电安科技）99cda.com，客服 400-679-7099
+- 本校运营商ID: `100664`（车充安自营平台）
+- 二维码格式: `http://wx.99cda.com/cda-wx/wb.do?w=gh_9221e49e6f4a&q=<16位设备号>`
+  - `w` = 公众号原始ID（wxecf1092ada6e3515）
+  - `q` = 设备号（如 0400000000013703）
+  - 扫码流程: wb.do → 微信OAuth静默授权 → H5(chargingBike.do) → 拉起小程序
+
+## 鉴权
+
+所有请求:
+- Header: `authorization: <令牌>`, `Content-Type: application/x-www-form-urlencoded`
+- Body公共参数: `openId=<用户openid>` (+`operatorId`、`timestamp`视接口)
+
+令牌来源（无法绕过微信）:
+1. 小程序启动时 `wx.login()` → code → `userAuthorization.do` → 返回 `{openId, authorization}`
+2. **openId 与 authorization 成对校验**，必须一起使用
+3. **服务器端令牌硬性有效期 = 30分钟**（2026-11-19实测: 持续轮询下+28分钟存活、+30分钟死亡；
+   客户端的"15天缓存"只是乐观缓存，到期小程序自己静默重登）
+4. 令牌形如 16字节base64（22 位加结尾的两个等号），登录响应JSON中`=`会被转义为
+   `\u003d`，且authorization关键字可能被二进制字节切断——提取时按
+   "base64+\u003d指纹"和"authorization+近距base64"两种特征抓取（见token_server.py）
+5. 提取方法: 电脑微信打开小程序后，扫描 WeChatAppEx.exe 进程内存（research/token_server.py，
+   已实现全自动: 杀旧实例→generateScheme.do生成启动链接→拉起小程序→前台保活→内存扫描→验证）
+   → **2026-11-23 起已弃用**。令牌改由服务器拦截小程序的换令牌响应(userAuthorization.do)获得，
+   见《事故复盘与机制契约.md》第十节。PC 推送器已停用。
+6. `generateScheme.do`（wx.99cda.com/cda-wx）免会话可用，是自动拉起小程序的关键
+
+令牌对的形状(2026-11-19 实测的样例早已过期, 这里不写真实值):
+- openId: `o` 开头共 28 位
+- authorization: 16 字节的 base64, 22 位加结尾的两个等号
+
+## 已验证接口
+
+### 1. 设备号 → GID
+```
+POST getChargingBikeByQrCode.do
+openId=...&qrCodeType=device&qrCode=0400000000013703
+→ {"code":"00","data":{"GID":"FFFF000102078890","deviceModel":"dpc","operatorId":"100664",...}}
+```
+
+### 2. 全部插口实时状态 ★核心接口
+```
+POST chargingBike.do
+openId=...&operatorId=100664&timestamp=<ms>&GID=FFFF000102078890
+→ {"code":"00","data":{
+    "siteName":"默认场地","deviceName":"...",
+    "channelMap":{"1":{"channelStatus":"C","chargedTime":33.6,"startChargeTime":1795061094175,...},...},
+    "rateList":[...],"balance":...}}
+```
+channelStatus: I=空闲 C=充电中 O=已完成 D=未启用 E/P=启动(中)
+
+### 3. 单通道状态
+```
+POST getChannelStatus.do
+openId=...&GID=...&channelNo=1
+→ {"code":"00","data":{"channelStatus":"C","chargedTime":...,"startChargeTime":...,...}}
+```
+
+### 4. 设备位置 ★（2026-11-23 实测）
+```
+POST getNearDevice.do
+openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬度>&distance=<米>&offSet=0&pageSize=500
+→ {"code":"00","data":{"deviceList":[{"GID":"FFFF...","deviceName":"...","address":"...",
+     "lat":39.955513,"lng":116.318756,"distance":128.0,"allChannel":10,"freeChannel":9,
+     "deviceStatus":"...","operatorId":100664,"defaultFlag":1}, ...]}}
+```
+- **`latitudeAndLongitude` 实际是 `"经度,纬度"`**，与参数名、以及小程序代码里的写法(纬度在前)都相反。
+  按"纬度,经度"传，接口对北京返回空(2026-11-23 对照实验确认)。
+- 只能按"中心点+半径"查，不能按 GID 单查；跨运营商返回，operatorId 不起过滤作用。
+- **很慢**，处理时间与返回条数成正比(服务器直连平台测)：100 条 3.5s、500 条 18s、
+  1867 条 52s、5000 条网关 504。所以不要从手机端直接拉全表。
+- 坐标是 GCJ-02。2026-11-24 补充核实(做"按距离排序"时): 小程序用 `wx.getLocation({type:"gcj02"})` 取位置并和设备坐标画在同一张地图上, 用 `wx.openLocation` 打开设备坐标; 8 台名称带建筑的设备与 OpenStreetMap 上的同名建筑比较, 按 GCJ-02 理解近(195~536 米), 按 WGS-84 理解远(462~1030 米)。安卓系统给的位置是 WGS-84, 在北京与 GCJ-02 相差约 140 米(南北)、520 米(东西), App 先换算再算距离。
+- **坐标本身不准**(2026-11-25 用户到现场查看后核实): 学校的 52 台里, 23 台的坐标在魏公村路以南(不在理工校园里),
+  其中 18 台落在北京外国语大学内; 名称能对上 OpenStreetMap 建筑的 14 台, 坐标离那栋楼 84~485 米。
+  **平台只有这一套坐标**: `getNearDevice.do` 每台只有 lat、lng 两个位置字段, 其它接口
+  (`getNearbySite.do`、`getDeviceAndChannelsBySite.do`、`getChargingBikeByQrCode.do`) 都没有设备的第二套坐标。
+  OpenStreetMap、百度地图、高德地图、腾讯地图的地点库里都没有这些桩(高德以学校为中心 1 公里内的 20 处充电地点全在校外;
+  百度、高德只有校园外的电动汽车充电站; 百度全北京名字带"车充安"的地点只有 2 处, 都不在理工)。车充安官网也没有公开的站点地图。
+  `address` 是按这个坐标反查出来的高德格式地址, 坐标错了它跟着错。
+  `distance` 字段和 App 的"按距离排序"都是按这个登记坐标算的。详见《事故复盘与机制契约.md》第十七节。
+- 以学校中心 10km 计共 1867 台，全部有坐标。
+- 场地级坐标：`getNearbySite.do`(参数相同) → `data.sites[]`：
+  siteNo / siteName / siteCoordinate("经度,纬度") / siteLocation / distance / acChargeNum / dcChargeNum / idleNum / sitePhoto1~3 等。
+  场地是汽车充电站: 学校周边 1.5 公里 7 处, 学校的 52 台不在任何场地下(名字叫"北京理工大学"的那处充电桩数量为 0,
+  用它的 siteNo 查设备返回 400"场地信息不存在")。
+- `getDeviceAndChannelsBySite.do`(siteNo) → `data.xfDeviceList[]`: 场地内设备的资料(deviceNo、registerTime、
+  firmwareVersion、operatorName、lastHeartTime 等), 没有经纬度。
+- App 点位置按钮时用服务器上的整表：令牌服务提供 `GET /devices?key=&gids=G1,G2`，只返回指定 GID 的
+  lat/lng/address/name（约 1KB）。不带 gids 时返回整张表（388KB）。服务器 `evcharge-devices.timer`
+  每 2 小时拉一次全表，存 `/opt/mitm/data/devices.json`。App 把列表里所有还缺坐标的桩的 GID 放进一次请求，
+  取到后存进桩记录，之后不再联网。
+  位置表拉取脚本每一页请求前会重新读令牌：平台发出新令牌时上一个令牌立即作废（2026-11-24 复盘确认）。
+- App 内的离线地图用的是高德瓦片，也是 GCJ-02，所以这些坐标在地图上直接标注、不做坐标转换
+  （地图的机制和验证记录见 `事故复盘与机制契约.md` 第十一节）。
+
+**2026-11-24 补充（做"全校充电桩"页时实测）**
+- 小范围查询很快，App 的全校页直接用这个接口取概况：中心 `116.316,39.960`、半径 1500 米 → 83 台、28KB、
+  2.7~3.8 秒（服务器上和普通网络各测过多次），返回里包含其他运营商和周边小区的设备，由 App 按自己的名单筛选。
+- 学校的桩共 52 台（名称含"理工"、坐标在校园范围内、运营商 100664），分布在 31 个不同的坐标点上。
+  52 台全部属于运营商 100664。
+- **接口不返回所有设备**：例如 FFFF000102075629（光电院教学楼北侧）不在返回里。原因未知。
+- **没有设备号字段**。附近设备、单台状态两个接口都只有 GID，设备号只存在于桩上的二维码里。
+- `operatorId` 是数字（如 `100664`），不是字符串；按文本比较前要先转成文本。
+- `deviceName` 可能带首尾空格，可能含运营商的备注（"（烧了）""（注：设备以拆）""脱机"）。
+- **离线的设备没有 `allChannel`、`freeChannel`**（`deviceStatus` 为"离线"）。
+- **`freeChannel` 是实时的**：下午对学校的 52 台连续查询，相隔约 7 秒的两次查询之间有 0~4 台的空闲数发生变化，
+  也有设备在两次查询之间变成离线。所以两次查询的空闲数对不上，先看两次查询隔了多久。
+- `deviceStatus` 为"离线"的设备，用 `chargingBike.do` 查会返回 400 "设备处于离线状态!"。
+  另有一台 `deviceStatus` 为"在线"的设备返回 400 "该设备不支持计量模式"（`data` 里带着 `channelMap`）。
+- `chargingBike.do` 成功时 `data` 的字段：GID、balance、channelMap、chargeOption、chargeType、companyName、
+  deviceModel、deviceName、payType、rateList、serviceTelphone、siteName（值都是"默认场地"）、unitAmount 等。
+
+### 5. 其他可用
+- `getOperatorInfo.do` (operatorId=100664) → 运营商信息
+- `getDeviceAndChannelsBySite.do` (siteNo=...) → 场地设备+通道
+- `userMainPage.do` (openId) → 当前用户信息与登录的运营商；带 wechatNo 时对已注册用户也返回 400 "用户未注册"
+- 完整接口清单见 `mp/wx4585a754e4a51df5/` 反编译源码（约70个.do）
+
+## 本校已验证设备
+
+| 设备号 | GID | 位置 (纬度, 经度, GCJ-02) |
+|---|---|---|
+| 0400000000011639 | FFFF000102108484 | 39.955753, 116.309910 理工大学研究生2号公寓楼北侧西部设备二 |
+| 0400000000013985 | FFFF000102079310 | 39.959774, 116.319280 理工大学求是楼南侧 |
+| 0400000000013707 | FFFF000102075629 | 不在平台的位置表里 |
+| 0400000000013703 | FFFF000102078890 | 39.955513, 116.318756 理工大学信息科学实验楼南侧 |
+
+## 错误码
+
+- `00` = 成功
+- `02` = 用户令牌校验失败（令牌过期/不配对）
+- `400` = 业务拒绝，原因看 msg。实测见过：缺参数；"用户不存在或已注销"（账号未在平台注册）；
+  "用户未注册，请用微信扫一扫扫码注册"（userMainPage.do 带 wechatNo）；"附近没有充电设备"
+- `500` = 系统异常（如code换openid失败）
+
+## 相关文件
+
+- `decode_qr.py` - 充电桩照片二维码解码
+- `wxapkg_tool.py` - PC小程序包解密解密工具（AES-256-CBC + wxid[-2]单字节XOR）
+- `verify_core.py` - API验证脚本
+- `mp/wx4585a754e4a51df5/` - 小程序反编译产物（appid: wx4585a754e4a51df5）
+- `mitm/diag_user.py` - 查某个微信在平台的注册/登录状态（在服务器上运行，用最近捕获的令牌）
+- `mitm/diag_location.py` - 拉取学校周边设备位置表并核对指定 GID（在服务器上运行）
+- `mitm/fetch_devices.py` - 服务器定时任务用的位置表拉取脚本（每页请求前重读令牌）
+- `mitm/selftest_fetch_devices.py` - 拉取脚本的本地回归（模拟平台，不联网）
+- `mitm/patch_token_store.py`、`mitm/patch_token_store_gids.py` - 给服务器上的令牌服务就地加接口（/devices、按编号过滤）
+- `mitm/selftest_token_store.py` - 令牌服务的本地回归（两个补丁 + 接口行为）
+- `mitm/vps.py` - 从本机连服务器执行命令、脚本、上传下载
+- `mitm/push_token.py` - 服务器上推送令牌的程序：把新令牌发给令牌服务，再读回来核对（2026-11-25 起"推送成功"以这个核对为准）
+- `mitm/selftest_push.py` - 推送、确认、重试、续期脚本判定的本地回归（63 项，模拟的令牌服务；只能在服务器上跑）
+- `mitm/deploy_push.sh`、`mitm/preflight_push.sh`、`mitm/push_fail_test.sh`、`mitm/watch_next.sh` - 推送改造的部署、部署前检查、受控复现推送失败、等下一次换令牌并看结果
+- `mitm/iptables.sh` - 服务器上的防火墙规则脚本（线上叫 `/usr/local/sbin/evcharge-iptables.sh`）：重定向发往平台的连接，并禁止代理程序去连 8080 端口
+- `mitm/deploy_harden.sh`、`mitm/verify_harden.sh`、`mitm/inspect_harden.sh` - 代理程序加固（只监听本机、不许连自己的 8080）的部署、验证、部署前检查
+- `mitm/dump_nearby.sh` - 在服务器上向平台查一次学校周边 1.5 公里内的设备（输出给下一个脚本用）
+- `gen_school_piles.py` - 从上面的查询结果里选出学校的桩，生成 App 的预置名单 `assets/school_piles.json`
+- `maptiles/build_campus_tiles.py` - 生成 App 内嵌离线地图的瓦片包（campus_v2.mbtiles），仅限自用
+- `_sort/expect.py`、`_sort/compare.py`、`_sort/collect_school.py` - 独立计算"按距离排序"应有的结果, 并与模拟器上 App 显示的逐行比对
+  (`expect.py`、`check_gcj.py`、`pairs.py`、`dist_check.py` 需要第三方实现, 放在本目录的 `pylib` 里, 下载方法写在脚本开头)
+- `_sort/mock.py`、`_sort/scenario.py`、`_sort/home.py`、`_sort/school.py`、`_sort/ui.py` - 在模拟器上控制定位来源、测试首页和全校页的排序
+- `_sort/tiles.py`、`_sort/marks.py` - 从离线瓦片包拼出地图并标出桩的位置, 用来核对坐标系
+- `_sort/osm/campus.osm.json` - 学校周边的 OpenStreetMap 地物(2026-11-25 下载; 没有充电桩, 校园主体里只有 44 个有名字的地物)
+- `_sort/osm_campus.py`、`_sort/osm_piles.py`、`_sort/osm_stats.py` - 列出校内有名字的地物; 每台桩到各建筑的距离; 52 台的平台坐标各落在哪个区域
+- `_sort/pos_map.py` - 把离线瓦片拼成地图, 标出桩的平台坐标和 OpenStreetMap 的建筑轮廓(图片在 `_sort/shots_pos/`)
+- `mitm/probe_location.sh` - 在服务器上只读查询平台另外几个可能带位置的接口(输出保存在 `_sort/probe_platform.txt`)
