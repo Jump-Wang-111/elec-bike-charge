@@ -11,7 +11,10 @@
 
 主机密钥: 第一次连接时把指纹记到 mitm/_vps_hostkey.txt, 之后每次连接都核对,
 不一致就在发送密码之前断开。
-密码错误时直接退出, 不重试; 网络超时也不自动重试 —— 服务器上有 fail2ban, 连续认证失败会被封禁。
+密码错误时直接退出, 不重试; 主机密钥与记录不一致也在发送密码之前断开。
+还没有连上就超时(网络层的问题, 密码没有发出去, 服务器上不会有认证失败的记录)时最多再试几次, 最多共 CONNECT_TRIES 次;
+一旦连上并开始登录, 任何失败都不重试 —— 服务器上有 fail2ban, 连续认证失败会被封禁。
+(2026-11-25 实测: 这条线路到服务器的 SSH 端口大约每 6 次连接有 1 次超时, 其余的 0.1 秒内就连上)
 
 退出码: 0 成功; 1 远程命令失败; 2 密码被拒; 3 连不上; 4 主机密钥与记录不一致
 """
@@ -21,7 +24,11 @@ import os
 import re
 import shlex
 import sys
+import time
 import paramiko
+
+CONNECT_TRIES = 5          # 连不上时最多共试几次(只对"还没有发出密码"的失败)
+CONNECT_WAIT_SEC = 4
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.stdout.reconfigure(encoding='utf-8')      # 输出里有中文, 统一按 UTF-8 输出
@@ -67,21 +74,29 @@ def main():
         sys.exit(1)
     c = paramiko.SSHClient()
     c.set_missing_host_key_policy(Pinned())
-    try:
-        c.connect(HOST, PORT, USER, PWD, timeout=25, banner_timeout=30, auth_timeout=30,
-                  allow_agent=False, look_for_keys=False)
-    except paramiko.AuthenticationException:
-        print('密码被拒绝。不再重试。')
-        sys.exit(2)
-    except paramiko.SSHException as e:
-        if '主机密钥' in str(e):
-            print(e)
-            sys.exit(4)
-        print('连接失败:', e)
-        sys.exit(3)
-    except OSError as e:
-        print('连接失败:', e)
-        sys.exit(3)
+    for attempt in range(1, CONNECT_TRIES + 1):
+        last = attempt == CONNECT_TRIES
+        try:
+            c.connect(HOST, PORT, USER, PWD, timeout=25, banner_timeout=30, auth_timeout=30,
+                      allow_agent=False, look_for_keys=False)
+            break
+        except paramiko.AuthenticationException:
+            # 已经连上、密码被拒: 服务器上记下了一次认证失败。不再重试
+            print('密码被拒绝。不再重试。')
+            sys.exit(2)
+        except paramiko.SSHException as e:
+            if '主机密钥' in str(e):
+                print(e)
+                sys.exit(4)
+            if last:
+                print('连接失败:', e)
+                sys.exit(3)
+        except OSError as e:
+            if last:
+                print('连接失败:', e)
+                sys.exit(3)
+        print(f'[第 {attempt} 次没有连上(还没有发出密码), {CONNECT_WAIT_SEC} 秒后再试]', flush=True)
+        time.sleep(CONNECT_WAIT_SEC)
     try:
         if cmd == 'put':
             sftp = c.open_sftp()
