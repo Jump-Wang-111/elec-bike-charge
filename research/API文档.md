@@ -123,6 +123,20 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 - `userMainPage.do` (openId) → 当前用户信息与登录的运营商；带 wechatNo 时对已注册用户也返回 400 "用户未注册"
 - 完整接口清单见 `mp/wx4585a754e4a51df5/` 反编译源码（约70个.do）
 
+## 自己搭的令牌服务给 App 的接口（不是充电平台的）
+地址在 App 的设置里填，形如 `http://主机:端口/?key=密钥`。每个来源地址每分钟最多 60 个请求，所有接口共用。
+
+| 接口 | 作用 |
+|---|---|
+| `GET /token?key=` | 返回服务器上最新的平台令牌 `{ok, openId, authorization, time}` |
+| `GET /devices?key=&gids=G1,G2` | 返回这几台桩在平台登记的位置（来自服务器每 2 小时拉一次的位置表） |
+| `POST /fix?key=` | 上传一条现场记录：请求体 `{gid, lat, lng, acc, name}`（桩编号、纬度、经度、精度米、名字可以不填，坐标是 GCJ-02）。返回这台桩分组后的结果 |
+| `GET /fixes?key=` | 返回每台桩分组后的位置 `{ok, fixes: {桩编号: {n, lat, lng, names, second, others, farM, updated}}}` |
+
+`/fix` 的检查和分组规则、存储、维护工具见《事故复盘与机制契约.md》第十八节。
+平台自己的接口里设备的坐标只有 `getNearDevice.do` 返回的那一套（见上面"设备位置"一节），这些接口不改变它：
+有现场记录的桩由 App 改用记录的位置。
+
 ## 本校已验证设备
 
 | 设备号 | GID | 位置 (纬度, 经度, GCJ-02) |
@@ -150,8 +164,10 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 - `mitm/diag_location.py` - 拉取学校周边设备位置表并核对指定 GID（在服务器上运行）
 - `mitm/fetch_devices.py` - 服务器定时任务用的位置表拉取脚本（每页请求前重读令牌）
 - `mitm/selftest_fetch_devices.py` - 拉取脚本的本地回归（模拟平台，不联网）
-- `mitm/patch_token_store.py`、`mitm/patch_token_store_gids.py` - 给服务器上的令牌服务就地加接口（/devices、按编号过滤）
-- `mitm/selftest_token_store.py` - 令牌服务的本地回归（两个补丁 + 接口行为）
+- `mitm/patch_token_store.py`、`mitm/patch_token_store_gids.py`、`mitm/patch_token_store_fixes.py` - 给服务器上的令牌服务就地加接口（/devices、按编号过滤、/fix 与 /fixes）
+- `mitm/selftest_token_store.py` - 令牌服务的本地回归（三个补丁 + 接口行为，110 项）
+- `mitm/fixes_tool.py` - 在服务器上列出、删除现场记录的桩位置
+- `mitm/deploy_fixes.sh` - 部署 /fix 与 /fixes（不带参数只核对，--run 执行）
 - `mitm/vps.py` - 从本机连服务器执行命令、脚本、上传下载
 - `mitm/push_token.py` - 服务器上推送令牌的程序：把新令牌发给令牌服务，再读回来核对（2026-11-25 起"推送成功"以这个核对为准）
 - `mitm/selftest_push.py` - 推送、确认、重试、续期脚本判定的本地回归（63 项，模拟的令牌服务；只能在服务器上跑）
