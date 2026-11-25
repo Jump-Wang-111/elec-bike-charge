@@ -294,11 +294,15 @@ fun SchoolScreen(
                     if (sortMode == SortMode.BY_DISTANCE) fix?.let {
                         Text(locationLine(it, waiting = locating), fontSize = 12.sp, color = Color.Gray)
                     }
-                    // 这一页上的位置来自哪里: 有现场记录的台数、更新时间; 取不到时写明原因。点它进说明页
+                    // 这一页上的位置来自哪里: 有现场记录的台数、更新时间; 取不到时写明原因和现在用的是哪一份。点它进说明页
                     val withFix = piles.count { fixes.containsKey(it.gid) }
                     val clock = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(fixesAt))
                     val (fixLine, fixLineRed) = when {
-                        !hasServer -> "没有配置令牌服务地址：取不到现场记录的位置，现在用的都是平台登记的（可能不准）" to false
+                        // 没有配置地址时没有去取; 本机存着上一次取到的记录时, 用的仍然是那一份
+                        !hasServer && withFix > 0 ->
+                            "没有配置令牌服务地址：现在用的是本机存着的现场记录（$withFix 台，${fmtMinute(fixesAt)} 取到的）" to false
+                        !hasServer ->
+                            "没有配置令牌服务地址：取不到现场记录的位置，现在用的都是平台登记的（可能不准）" to false
                         fixesError != null && fixesAt > 0 ->
                             "现场记录的位置没有更新：$fixesError（用的是 ${fmtMinute(fixesAt)} 取到的）" to true
                         fixesError != null ->

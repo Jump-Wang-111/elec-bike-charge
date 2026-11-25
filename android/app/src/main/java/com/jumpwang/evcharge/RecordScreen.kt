@@ -249,8 +249,8 @@ fun RecordScreen(
 
                     is RecState.Done -> {
                         val r = s.result
-                        Text("✓ 已上传。这台桩${r.topText}（含这一条），位置取这一组的平均。", fontSize = 14.sp, color = FreeFg,
-                            fontWeight = FontWeight.Bold)
+                        Text("✓ 已上传。这台桩最多的一组有 ${r.n} 条（含这一条），位置取这一组的平均，${r.byText}。",
+                            fontSize = 14.sp, color = FreeFg, fontWeight = FontWeight.Bold)
                         r.restText?.let {
                             Spacer(Modifier.height(4.dp))
                             Text(it, fontSize = 13.sp, color = RecGray)

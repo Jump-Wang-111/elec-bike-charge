@@ -49,6 +49,7 @@ FORBIDDEN_FILES = [
     'research/mitm/_server_token_store.py', 'research/mitm/_vps_hostkey.txt', 'research/mitm/push_token.py',
     'research/mitm/deploy_gids.sh', 'research/mitm/deploy_devices.sh', 'research/mitm/verify_capture.py',
     'research/mitm/run_poke_test.sh',
+    '朋友配置二维码.png',                      # 图片里是含密钥的服务器地址
 ]
 
 

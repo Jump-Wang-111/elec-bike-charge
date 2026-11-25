@@ -60,6 +60,8 @@ research/mitm/run_poke_test.sh
 server-deploy/
 # 早期在电脑上启动各组件的脚本(已弃用)
 *.bat
+# 给朋友配置用的二维码图片, 里面是含密钥的服务器地址(research/tools/make_setup_qr.py 生成)
+朋友配置二维码.png
 
 # ---------- 第三方的东西: 反编译的小程序、抓来的网页 ----------
 research/mp/
@@ -80,3 +82,5 @@ research/_sort/osm/
 research/_sort/probe_platform.txt
 research/wx_search.png
 research/mitm/*.png
+# 模拟器测试的截图
+research/_emu/shots/
