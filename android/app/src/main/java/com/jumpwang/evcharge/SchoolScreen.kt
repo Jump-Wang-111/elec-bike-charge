@@ -3,6 +3,7 @@ package com.jumpwang.evcharge
 import android.app.Activity
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LocationOn
@@ -117,6 +119,13 @@ fun SchoolScreen(
     locate: suspend (onFix: (Fix) -> Unit) -> Boolean,     // 取一次位置; 取到时先调用 onFix, 再返回 true
     onDismissLocateFailure: () -> Unit,
     onOpenSettings: (LocateAction) -> Unit,                // 提示条上的"打开设置"类按钮
+    fixes: Map<String, PileFix>,                          // 现场记录的桩位置(桩编号 -> 结果)
+    fixesError: String?,                                  // 最近一次取现场记录失败的原因
+    fixesAt: Long,                                        // 这份现场记录是什么时候取到的(0 = 还没有取到过)
+    hasServer: Boolean,                                   // 有没有配置令牌服务地址
+    refreshFixes: suspend () -> Unit,                     // 向令牌服务取一次现场记录(结果和失败原因由 App 保存)
+    onRecord: (RecTarget) -> Unit,                        // "我在桩旁，记录位置"
+    onOpenHelp: () -> Unit,                               // 说明页
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -136,9 +145,11 @@ fun SchoolScreen(
     var openInApp by remember { mutableStateOf<Station?>(null) }        // 要改用手机地图 App 打开的桩
     val listState = rememberLazyListState()
 
+    // 有现场记录的桩换成记录的位置。名单(piles)本身不改; 距离、排序、地图都用换过之后的这一份
+    val pilesNow = remember(piles, fixes) { piles.map { it.withFix(fixes[it.gid]) } }
     // 地图和"用地图App打开"只认 Station。给名单里的每一台造一个对象, 第 i 台的 id 是 i+1
-    val asStations = remember(piles) {
-        piles.mapIndexed { i, p ->
+    val asStations = remember(pilesNow) {
+        pilesNow.mapIndexed { i, p ->
             Station(id = i + 1L, name = p.name, qrDevice = "", gid = p.gid,
                     operatorId = SCHOOL_OPERATOR, deviceName = p.name,
                     lat = p.lat, lng = p.lng, address = p.address)
@@ -176,7 +187,10 @@ fun SchoolScreen(
         }
     }
 
-    LaunchedEffect(Unit) { refreshOverview() }
+    // 现场记录: 打开这一页时、点刷新时各向令牌服务取一次(取不到的原因由 App 保存, 写在标题下面)
+    fun refreshFixesNow() { scope.launch { refreshFixes() } }
+
+    LaunchedEffect(Unit) { refreshFixesNow(); refreshOverview() }
 
     val view = LocalView.current
     DisposableEffect(Unit) {
@@ -205,8 +219,8 @@ fun SchoolScreen(
     // 按距离排序: 近的在前; 坐标相同的按名称。名单里每台都有坐标, 所以每台都有距离
     fun distanceOf(p: SchoolPile): Double? =
         fix?.let { Geo.distanceMeters(it.pos, LatLon(p.lat, p.lng)) }
-    val shown = remember(piles, q, overview, sortMode, fix) {
-        val matched = piles.filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) || it.address.contains(q) }
+    val shown = remember(pilesNow, q, overview, sortMode, fix) {
+        val matched = pilesNow.filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) || it.address.contains(q) }
         when (sortMode) {
             SortMode.DEFAULT -> matched.sortedWith(compareBy<SchoolPile> { rank(it) }
                 .thenByDescending { overview?.get(it.gid)?.free ?: -1 }
@@ -246,7 +260,7 @@ fun SchoolScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("全校充电桩", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    IconButton(onClick = { refreshOverview() }, enabled = !loadingOverview) {
+                    IconButton(onClick = { refreshFixesNow(); refreshOverview() }, enabled = !loadingOverview) {
                         if (loadingOverview) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         else Icon(Icons.Filled.Refresh, contentDescription = "刷新空闲数", tint = FreeFg)
                     }
@@ -280,6 +294,23 @@ fun SchoolScreen(
                     if (sortMode == SortMode.BY_DISTANCE) fix?.let {
                         Text(locationLine(it, waiting = locating), fontSize = 12.sp, color = Color.Gray)
                     }
+                    // 这一页上的位置来自哪里: 有现场记录的台数、更新时间; 取不到时写明原因。点它进说明页
+                    val withFix = piles.count { fixes.containsKey(it.gid) }
+                    val clock = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(fixesAt))
+                    val (fixLine, fixLineRed) = when {
+                        !hasServer -> "没有配置令牌服务地址：取不到现场记录的位置，现在用的都是平台登记的（可能不准）" to false
+                        fixesError != null && fixesAt > 0 ->
+                            "现场记录的位置没有更新：$fixesError（用的是 ${fmtMinute(fixesAt)} 取到的）" to true
+                        fixesError != null ->
+                            "现场记录的位置没有取到：$fixesError（现在用的都是平台登记的位置）" to true
+                        withFix == 0 -> "位置：还没有现场记录，都是平台登记的（可能不准）· 更新于 $clock ›" to false
+                        else -> "位置：$withFix 台有现场记录 · 更新于 $clock ›" to false
+                    }
+                    Text(
+                        fixLine, fontSize = 12.sp,
+                        color = if (fixLineRed) ErrRed else Color(0xFF5B6B7F),
+                        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenHelp).padding(vertical = 4.dp),
+                    )
                 }
                 // 选了"按距离排序"但取不到位置时, 原因和能做的事写在这里
                 locateFailure?.let {
@@ -345,6 +376,8 @@ fun SchoolScreen(
                                 },
                                 onLocate = { mapTarget = p },
                                 onAdd = { onAdd(p) },
+                                fix = fixes[p.gid],
+                                onRecord = { onRecord(RecTarget(p.gid, p.name, p.lat, p.lng)) },
                             )
                         }
                     }
@@ -352,23 +385,31 @@ fun SchoolScreen(
             }
         }
 
-        // 两张地图都盖在本页之上。全校地图不指定目标; 定位某一台时以它为中心并弹出名称和地址
+        // 两张地图都盖在本页之上。全校地图不指定目标; 定位某一台时以它为中心并弹出名称, 下面有"记录位置"的入口。
+        // 传进去的 asStations 坐标已经是"有现场记录就用记录的位置"
+        val recordFromMap: (Station) -> Unit = { s -> s.gid?.let { onRecord(RecTarget(it, s.name, s.lat, s.lng)) } }
         if (showMap) {
             StationMapScreen(
                 stations = asStations, targetId = null,
                 onOpenInApp = {}, onDismiss = { showMap = false },
+                fixes = fixes,
             )
         }
         mapTarget?.let { t ->
-            val idx = piles.indexOf(t)
+            val idx = pilesNow.indexOfFirst { it.gid == t.gid }     // 按编号找: 等待期间现场记录可能更新了
             if (idx >= 0) {
                 StationMapScreen(
                     stations = asStations, targetId = idx + 1L,
                     onOpenInApp = { openInApp = it }, onDismiss = { mapTarget = null },
+                    fixes = fixes, onRecord = recordFromMap,
                 )
             }
         }
-        openInApp?.let { s -> MapPickerDialog(s) { openInApp = null } }
+        openInApp?.let { s ->
+            MapPickerDialog(
+                s, sourceNote = s.gid?.let { fixes[it] }?.let { "位置来自现场记录：${it.topText}" },
+                onDismiss = { openInApp = null })
+        }
     }
 }
 
@@ -387,7 +428,10 @@ private fun StatusChip(status: NearbyStatus?) {
     }
 }
 
-/** 列表里的一行: 名称、概况、位置按钮。点开后显示地址、插口明细和"加入我的桩"。选了按距离排序时还显示距离 */
+/**
+ * 列表里的一行: 名称、概况、位置按钮。点开后显示位置的来源、插口明细、"加入我的桩"和"我在桩旁，记录位置"。
+ * 选了按距离排序时还显示距离; 有现场记录的桩带一个绿色标记
+ */
 @Composable
 private fun SchoolRow(
     pile: SchoolPile,
@@ -398,9 +442,11 @@ private fun SchoolRow(
     detailError: String?,
     loadingDetail: Boolean,
     distance: String? = null,     // 选了"按距离排序"之后才有: 到这台桩的距离
+    fix: PileFix? = null,         // 这台桩的现场记录(没有就是 null)
     onToggle: () -> Unit,
     onLocate: () -> Unit,
     onAdd: () -> Unit,
+    onRecord: () -> Unit,
 ) {
     Card(
         Modifier.fillMaxWidth(),
@@ -426,6 +472,15 @@ private fun SchoolRow(
                     Text(distance, fontSize = 13.sp, color = Color(0xFF5B6B7F))
                     Spacer(Modifier.width(8.dp))
                 }
+                // 有现场记录的桩: 绿色标记, 一眼能看出哪些桩的位置是大家现场记的
+                if (fix != null) {
+                    Text(
+                        "现场记录", fontSize = 11.sp, color = FreeFg, fontWeight = FontWeight.Bold, maxLines = 1,
+                        modifier = Modifier.background(FreeBg, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
                 StatusChip(status)
                 Spacer(Modifier.width(2.dp))
                 IconButton(onClick = onLocate, Modifier.size(32.dp)) {
@@ -438,8 +493,18 @@ private fun SchoolRow(
                 )
             }
             if (expanded) {
-                Text(pile.address, fontSize = 12.sp, color = Color.Gray,
-                    modifier = Modifier.padding(top = 4.dp, end = 12.dp))
+                // 位置来自哪里: 有现场记录就写明最多的一组几条、谁提供的、其余几条没有采用
+                Column(Modifier.padding(top = 4.dp, end = 12.dp)) {
+                    if (fix != null) {
+                        Text("位置来自现场记录：${fix.topText}", fontSize = 12.sp, color = FreeFg)
+                        fix.restText?.let { Text(it, fontSize = 12.sp, color = Color.Gray) }
+                        if (fix.tied) {
+                            Text("记录不一致：最多和第二多的两组一样多，需要更多人记录", fontSize = 12.sp, color = ErrRed)
+                        }
+                    } else {
+                        Text("平台登记的位置，可能不准。${pile.address}", fontSize = 12.sp, color = Color.Gray)
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 val channels = detail?.channels
                 if (channels != null) {
@@ -463,11 +528,20 @@ private fun SchoolRow(
                         Text("正在查询这一台的插口…", fontSize = 13.sp, color = Color.Gray,
                             modifier = Modifier.padding(vertical = 4.dp))
                 }
-                if (inMyList) {
-                    Text("已在主列表里", fontSize = 13.sp, color = Color.Gray,
-                        modifier = Modifier.padding(start = 4.dp, top = 4.dp))
-                } else {
-                    TextButton(onClick = onAdd) { Text("加入我的桩", color = FreeFg) }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (inMyList) {
+                        Text("已在主列表里", fontSize = 13.sp, color = Color.Gray,
+                            modifier = Modifier.padding(start = 4.dp))
+                    } else {
+                        TextButton(onClick = onAdd) { Text("加入我的桩", color = FreeFg) }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onRecord) {
+                        Icon(Icons.Filled.Create, contentDescription = null, tint = FreeFg,
+                            modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("我在桩旁，记录位置", color = FreeFg)
+                    }
                 }
             }
         }

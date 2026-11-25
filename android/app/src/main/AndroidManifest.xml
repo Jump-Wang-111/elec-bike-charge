@@ -2,7 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- "按距离排序"要用到手机的位置。只在这个时候取一次, 不在后台取, 位置不发送出去 -->
+    <!-- "按距离排序"和"现场记录位置"要用到手机的位置。只在这两件事发生时取, 不在后台取。
+         按距离排序时位置只在本机计算, 不发送; 只有用户在"记录位置"页面点了"上传", 当时的位置(和填的名字)才发给令牌服务 -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 

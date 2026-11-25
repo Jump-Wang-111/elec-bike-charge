@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
@@ -126,6 +127,10 @@ val StartFg = Color(0xFF1667DB)
 /** App 注册的运营商; 全校页里预置的学校桩都属于它 */
 const val SCHOOL_OPERATOR = "100664"
 
+/** 没有位置权限时, 说明位置会不会被发送的一句话(与 RecordScreen、说明页里写的一致) */
+internal const val LOCATION_PRIVACY_NOTE =
+    "按距离排序用的位置只在这台手机上计算，不会发送出去；只有你在“记录位置”页面点了“上传”，当时的位置才会发到服务器"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun App() {
@@ -152,6 +157,14 @@ fun App() {
     var homeSort by remember { mutableStateOf(SortMode.DEFAULT) }
     var homeSortedCount by remember { mutableStateOf(0) }       // 首页每完成一次"按距离排序"加 1
     var coordError by remember { mutableStateOf<String?>(null) }  // 最近一次"按距离排序"前取桩的位置的失败原因
+    // 现场记录的桩位置(服务器按记录分组后的结果)。有记录的桩, 地图、按距离排序、"用地图App打开"都用记录的位置;
+    // 本机原来存的桩记录(stations)不改。这份结果存在本机, 取不到新的时用上一次取到的, 并在界面上写明
+    val savedFixes = remember { store.loadFixes() }
+    var fixes by remember { mutableStateOf(savedFixes.first) }
+    var fixesAt by remember { mutableStateOf(savedFixes.second) }      // 这份记录是什么时候取到的(0 = 还没有取到过)
+    var fixesError by remember { mutableStateOf<String?>(null) }       // 最近一次取现场记录失败的原因
+    var recording by remember { mutableStateOf<RecTarget?>(null) }     // 要现场记录位置的桩(不为 null 时盖着记录页面)
+    var showFixHelp by remember { mutableStateOf(false) }              // 说明页
     val homeListState = rememberLazyListState()
     val permissionReply = remember { PendingPermissionReply() }
     val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
@@ -280,30 +293,35 @@ fun App() {
         }
     }
 
+    /** 没有位置权限就向系统申请一次。返回 null 表示有权限; 否则返回原因(带用户能做的一件事) */
+    suspend fun askLocationPermission(purpose: String, withNote: Boolean): LocateFailure? {
+        if (Locator.hasPermission(context)) return null
+        val grants = permissionReply.ask(locationLauncher)
+        if (grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true) return null
+        // 为 false 表示系统以后不再弹出询问(用户选过"拒绝且不再询问", 或者已经拒绝过两次)
+        val activity = context as? Activity
+        val canAskAgain = activity == null || ActivityCompat.shouldShowRequestPermissionRationale(
+            activity, Manifest.permission.ACCESS_COARSE_LOCATION)
+        return if (canAskAgain) {
+            LocateFailure("没有位置权限（刚才选择了不允许），无法$purpose。" + (if (withNote) LOCATION_PRIVACY_NOTE else ""),
+                LocateAction.ASK_PERMISSION, "再次申请")
+        } else {
+            LocateFailure(
+                "没有位置权限，并且系统不会再弹出询问，无法$purpose。" +
+                    "请到系统设置里，在这个应用的权限中开启“位置”",
+                LocateAction.OPEN_APP_SETTINGS, "打开设置")
+        }
+    }
+
     /**
      * 取一次位置(首页和全校页的"按距离排序"都用它)。没有权限就先向系统申请。
      * 每取到一个位置, 先记到 fix, 再调用 [onFix]。返回是否取到过位置; 取不到的原因记在 locateFailure。
      */
     suspend fun locateOnce(onFix: (Fix) -> Unit): Boolean {
-        if (!Locator.hasPermission(context)) {
-            val grants = permissionReply.ask(locationLauncher)
-            if (grants[Manifest.permission.ACCESS_COARSE_LOCATION] != true) {
-                // 为 false 表示系统以后不再弹出询问(用户选过"拒绝且不再询问", 或者已经拒绝过两次)
-                val activity = context as? Activity
-                val canAskAgain = activity == null || ActivityCompat.shouldShowRequestPermissionRationale(
-                    activity, Manifest.permission.ACCESS_COARSE_LOCATION)
-                locateFailure = if (canAskAgain) {
-                    LocateFailure(
-                        "没有位置权限（刚才选择了不允许），无法按距离排序。位置只在这台手机上用来算距离，不会发送出去",
-                        LocateAction.ASK_PERMISSION, "再次申请")
-                } else {
-                    LocateFailure(
-                        "没有位置权限，并且系统不会再弹出询问，无法按距离排序。" +
-                            "请到系统设置里，在这个应用的权限中开启“位置”",
-                        LocateAction.OPEN_APP_SETTINGS, "打开设置")
-                }
-                return false
-            }
+        val denied = askLocationPermission("按距离排序", withNote = true)
+        if (denied != null) {
+            locateFailure = denied
+            return false
         }
         locateFailure = null
         locating = true
@@ -318,6 +336,22 @@ fun App() {
             return false
         } finally {
             locating = false
+        }
+    }
+
+    /**
+     * 记录位置用: 取到第一个卫星定位后再等 6 秒, 这期间精度更高的替换掉之前的。
+     * 结果只交给调用方, 不动首页和全校页共用的提示条(记录页面自己显示原因和能做的事)
+     */
+    suspend fun locateForRecording(onFix: (Fix) -> Unit): LocateFailure? {
+        val denied = askLocationPermission("记录桩的位置", withNote = false)
+        if (denied != null) return denied
+        return try {
+            Locator.locate(context, REC_SETTLE_MS) { f -> fix = f; onFix(f) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LocateFailure("定位时出错：${describe(e)}")
         }
     }
 
@@ -350,6 +384,39 @@ fun App() {
         } catch (e: Exception) {
             e.message ?: "获取位置失败"
         }
+    }
+
+    /**
+     * 向令牌服务取一次现场记录的桩位置。取到了就换掉手里的这一份并存到本机;
+     * 取不到时保留原来的这一份, 并记下原因(界面上写明"用的是某时取到的")。不自动重试
+     */
+    suspend fun loadFixes() {
+        if (store.relayUrl.isEmpty()) {
+            fixesError = null          // 没有配置地址, 所以没有去取; 全校页上另外写明"没有配置令牌服务地址"
+            return
+        }
+        try {
+            val table = withContext(Dispatchers.IO) { Api.fetchFixes(store.relayUrl) }
+            fixes = table
+            fixesAt = System.currentTimeMillis()
+            store.saveFixes(table, fixesAt)
+            fixesError = null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            fixesError = e.message ?: "取现场记录失败"
+        }
+    }
+
+    /** 打开记录页面: 用户站在这台桩旁边, 用手机当时的位置记为它的位置 */
+    fun startRecording(t: RecTarget) { recording = t }
+
+    /** 首页卡片菜单里"记录这台桩的位置"的入口; 没有编号的桩返回 null(上传用的是桩编号)。
+     *  记录页面上要显示"离这台桩目前显示的位置多远", 所以传的是换过之后的位置 */
+    fun recordAction(s: Station): (() -> Unit)? {
+        val g = s.gid ?: return null
+        val shown = s.withFix(fixes[g])
+        return { startRecording(RecTarget(g, shown.name, shown.lat, shown.lng)) }
     }
 
     /**
@@ -423,7 +490,8 @@ fun App() {
     // 取到后存进各自的场地记录，之后不再联网。坐标是静态数据。
     fun locate(id: Long) {
         val st = stations.firstOrNull { it.station.id == id } ?: return
-        val s = st.station
+        // 有现场记录就用记录的位置
+        val s = st.station.withFix(st.station.gid?.let { fixes[it] })
         if (s.lat != null && s.lng != null) { mapTarget = s; return }
         if (s.gid == null) {
             Toast.makeText(context, "还没有这台桩的信息，请先点右侧刷新按钮", Toast.LENGTH_SHORT).show()
@@ -440,7 +508,7 @@ fun App() {
                 // 一次请求带上本机列表里所有还缺坐标的桩(目标桩一定在其中)
                 val err = ensureCoordinates()
                 if (err != null) Toast.makeText(context, "获取位置失败：$err", Toast.LENGTH_LONG).show()
-                val now = stations.firstOrNull { it.station.id == s.id }?.station
+                val now = stations.firstOrNull { it.station.id == s.id }?.station?.withFix(fixes[s.gid])
                 if (now?.lat != null && now.lng != null) mapTarget = now
                 else if (err == null) {
                     // 取到了位置表, 但里面没有这一台: 每点一次都会重新查一次, 平台以后登记了它就能查到
@@ -466,13 +534,17 @@ fun App() {
             Api.openId = store.openId
             Api.authorization = store.authorization
         }
+        // 现场记录另外去取, 不耽误状态刷新(令牌服务连不上时要等几秒才超时)
+        launch { loadFixes() }
         refreshAll()
     }
 
     // 首页列表的显示顺序, 元素是场地的 id: 默认是保存时的顺序; 按距离排序时近的在前。
     // 顺序里只放 id, 不放 stations 里的下标: 删除一台之后列表变短, 界面刷新之前 Compose 会先按旧的下标取一次,
     // 取到已经不存在的那一台就会崩溃(2026-11-24 模拟器实测, IndexOutOfBoundsException)
-    val homeOrder = remember(stations.toList(), homeSort, fix) { homeOrderOf(stations, homeSort, fix) }
+    // 有现场记录的桩换成记录的位置。只用来显示和计算; stations 里存的还是平台登记的位置
+    val effStations = stations.map { it.station.withFix(it.station.gid?.let { g -> fixes[g] }) }
+    val homeOrder = remember(stations.toList(), homeSort, fix, fixes) { homeOrderOf(effStations, homeSort, fix) }
     // 每排完一次就回到列表顶部, 最先看到的是最近的那台。不回的话列表会停在原来那一台上: 再点一次"按距离排序"
     // 换了位置重排后, 最近的那台不在屏幕里; 选回"默认顺序"后第一台会被顶到屏幕外面(2026-11-24 模拟器实测)。
     // 已经是"按距离排序"时再点一次, 排序方式没变、变的是位置, 所以另外用 homeSortedCount 计数。
@@ -530,6 +602,16 @@ fun App() {
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                     )
                 }
+                // 现场记录的位置没有取到时写明原因, 以及现在用的是哪一份; 点它进说明页
+                fixesError?.let { err ->
+                    Text(
+                        "现场记录的位置没有" + (if (fixesAt > 0) "更新：$err（用的是 ${fmtMinute(fixesAt)} 取到的）"
+                            else "取到：$err（现在用的都是平台登记的位置）"),
+                        color = Color(0xFFCC3322), fontSize = 12.sp,
+                        modifier = Modifier.fillMaxWidth().clickable { showFixHelp = true }
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
                 if (tokenExpired) {
                     Surface(
                         Modifier.fillMaxWidth().clickable { showSettings = true },
@@ -580,16 +662,21 @@ fun App() {
                         items(homeOrder, key = { it }) { id ->
                             // 这一台刚被删除、列表还没更新时会走到这里: 不画它
                             val st = stations.firstOrNull { it.station.id == id } ?: return@items
+                            val stFix = st.station.gid?.let { fixes[it] }
                             StationCard(
                                 st = st, refresh = { refreshOne(id) },
                                 onRename = { renaming = st.station },
                                 onDelete = { deleting = st.station },
                                 onLocate = { locate(id) },
                                 locating = locatingStation == id,
-                                // 选了"按距离排序"时写上到这台桩的距离; 没有坐标的写明原因
+                                // 选了"按距离排序"时写上到这台桩的距离(有现场记录的按记录的位置算); 没有坐标的写明原因
                                 distance = if (homeSort != SortMode.BY_DISTANCE || fix == null) null
-                                else fix?.let { f -> stationDistance(st.station, f) }
+                                else fix?.let { f -> stationDistance(st.station.withFix(stFix), f) }
                                     ?.let { "距离 ${Geo.formatDistance(it)}" } ?: noPositionText(st),
+                                // 有现场记录时写明是谁提供的
+                                fixNote = stFix?.let { "位置来自现场记录（${it.namesText ?: "${it.n} 条未署名"}）" },
+                                // 有编号的桩才能记录位置(上传用的是桩编号)
+                                onRecord = recordAction(st.station),
                             )
                         }
                     }
@@ -611,17 +698,50 @@ fun App() {
                 locate = { onFix -> locateOnce(onFix) },
                 onDismissLocateFailure = { locateFailure = null },
                 onOpenSettings = ::doLocateAction,
+                fixes = fixes,
+                fixesError = fixesError,
+                fixesAt = fixesAt,
+                hasServer = store.relayUrl.isNotEmpty(),
+                refreshFixes = { loadFixes() },
+                onRecord = ::startRecording,
+                onOpenHelp = { showFixHelp = true },
                 onDismiss = { locateFailure = null; showSchool = false },
             )
         }
 
-        // 位置按钮打开 App 内的离线地图
+        // 位置按钮打开 App 内的离线地图。有现场记录的桩, 传进去的坐标已经是记录的位置
         mapTarget?.let { t ->
             StationMapScreen(
-                stations = stations.map { it.station }, targetId = t.id,
+                stations = effStations, targetId = t.id,
                 onOpenInApp = { openInApp = it }, onDismiss = { mapTarget = null },
+                fixes = fixes,
+                onRecord = { s -> s.gid?.let { startRecording(RecTarget(it, s.name, s.lat, s.lng)) } },
             )
         }
+
+        // 现场记录位置(盖在全校页和地图之上), 说明页再盖在它上面
+        recording?.let { t ->
+            RecordScreen(
+                target = t,
+                current = fixes[t.gid],
+                hasServer = store.relayUrl.isNotEmpty(),
+                initialName = store.fixName,
+                locate = { onFix -> locateForRecording(onFix) },
+                upload = { lat, lng, acc, name ->
+                    withContext(Dispatchers.IO) { Api.uploadFix(store.relayUrl, t.gid, lat, lng, acc, name) }
+                },
+                onUploaded = { result ->
+                    // 上传成功: 服务器给的结果就是这台桩现在的位置, 直接用上(别的桩下次取记录时再更新)
+                    fixes = fixes + (t.gid to result)
+                    store.saveFixes(fixes, fixesAt)
+                },
+                onNameSaved = { store.fixName = it },
+                onOpenHelp = { showFixHelp = true },
+                onOpenSettings = ::doLocateAction,
+                onDismiss = { recording = null },
+            )
+        }
+        if (showFixHelp) FixHelpScreen(onDismiss = { showFixHelp = false })
     }
 
     // ---------- 弹窗 ----------
@@ -695,7 +815,11 @@ fun App() {
     }
 
     // 地图界面上的"用地图App打开"才会弹出选择手机地图 App 的弹窗
-    openInApp?.let { s -> MapPickerDialog(s) { openInApp = null } }
+    openInApp?.let { s ->
+        MapPickerDialog(
+            s, sourceNote = s.gid?.let { fixes[it] }?.let { "位置来自现场记录：${it.topText}" },
+            onDismiss = { openInApp = null })
+    }
 }
 
 // ---------- 桩卡片 ----------
@@ -708,11 +832,12 @@ internal fun stationDistance(s: Station, fix: Fix): Double? {
 
 /**
  * 首页列表的显示顺序, 元素是场地的 id。默认是保存时的顺序; 按距离排序时近的在前,
- * 没有登记位置的桩排在最后(它们之间保持原来的先后: sortedWith 不交换比较结果相同的两项)
+ * 没有登记位置的桩排在最后(它们之间保持原来的先后: sortedWith 不交换比较结果相同的两项)。
+ * [list] 里每台桩的坐标应当已经是"有现场记录就用记录的位置"
  */
-private fun homeOrderOf(list: List<StationUiState>, sort: SortMode, fix: Fix?): List<Long> {
-    if (sort != SortMode.BY_DISTANCE || fix == null) return list.map { it.station.id }
-    return list.map { it.station.id to stationDistance(it.station, fix) }
+private fun homeOrderOf(list: List<Station>, sort: SortMode, fix: Fix?): List<Long> {
+    if (sort != SortMode.BY_DISTANCE || fix == null) return list.map { it.id }
+    return list.map { it.id to stationDistance(it, fix) }
         .sortedWith(compareBy<Pair<Long, Double?>> { it.second ?: Double.MAX_VALUE })
         .map { it.first }
 }
@@ -726,6 +851,8 @@ fun StationCard(
     onLocate: () -> Unit,
     locating: Boolean,
     distance: String? = null,     // 选了"按距离排序"之后才有: "距离 320 米", 或者没有坐标的原因
+    fixNote: String? = null,      // 有现场记录时: "位置来自现场记录（张三、李四）"
+    onRecord: (() -> Unit)? = null,   // 菜单里"记录这台桩的位置"; 没有编号的桩传 null, 不显示这一项
 ) {
     var menu by remember { mutableStateOf(false) }
     Card(
@@ -766,6 +893,10 @@ fun StationCard(
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("重命名") }, leadingIcon = {
                             Icon(Icons.Filled.Edit, null) }, onClick = { menu = false; onRename() })
+                        if (onRecord != null) {
+                            DropdownMenuItem(text = { Text("记录这台桩的位置") }, leadingIcon = {
+                                Icon(Icons.Filled.Create, null) }, onClick = { menu = false; onRecord() })
+                        }
                         DropdownMenuItem(text = { Text("删除", color = Color(0xFFCC3322)) },
                             leadingIcon = { Icon(Icons.Filled.Delete, null, tint = Color(0xFFCC3322)) },
                             onClick = { menu = false; onDelete() })
@@ -797,6 +928,11 @@ fun StationCard(
                         Text(distance, fontSize = 13.sp, color = Color(0xFF5B6B7F))
                     }
                 }
+            }
+            // 有现场记录时写明是谁提供的
+            fixNote?.let {
+                Spacer(Modifier.height(6.dp))
+                Text(it, fontSize = 12.sp, color = FreeFg)
             }
             Spacer(Modifier.height(10.dp))
             // 插口网格
@@ -843,12 +979,13 @@ fun StationCard(
 // ---------- 在地图中查看位置 ----------
 /** 平台登记的坐标是 GCJ-02, 三家地图都按 GCJ-02 接收(高德 dev=0, 百度 coord_type=gcj02, 腾讯默认) */
 @Composable
-fun MapPickerDialog(station: Station, onDismiss: () -> Unit) {
+/** [sourceNote] 是"位置来自现场记录：…"这一句; 有它时显示它, 否则显示平台登记的地址 */
+fun MapPickerDialog(station: Station, sourceNote: String? = null, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val lat = station.lat ?: return
     val lng = station.lng ?: return
     val title = station.name
-    val address = station.address ?: ""
+    val address = sourceNote ?: station.address ?: ""
     val e = { s: String -> Uri.encode(s) }
     // 只列出手机上已安装的地图 App; 能否查到安装情况取决于 Manifest 里 <queries> 的声明
     val apps = listOf(
@@ -929,6 +1066,11 @@ fun ChannelChip(ch: Channel, modifier: Modifier = Modifier) {
 }
 
 // ---------- 设置弹窗 ----------
+/** 安装的这个 App 的版本号; 读不出来时返回空串 */
+private fun versionName(context: Context): String =
+    try { context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "" }
+    catch (e: Exception) { "" }
+
 @Composable
 fun SettingsDialog(store: Store, onSave: () -> Unit) {
     val context = LocalContext.current
@@ -947,15 +1089,23 @@ fun SettingsDialog(store: Store, onSave: () -> Unit) {
                     }
                 } catch (e: Exception) { null }
                 val pair = raw?.let { QrDecode.extractToken(it) }
-                if (pair != null) {
-                    store.openId = pair.first
-                    store.authorization = pair.second
-                    store.credUpdatedAt = System.currentTimeMillis()
-                    Api.openId = pair.first
-                    Api.authorization = pair.second
-                    qrMsg = "✓ 已导入令牌"
-                } else {
-                    qrMsg = "未识别到令牌二维码"
+                // 二维码里是一行服务器地址(含密钥): 填进地址栏, 点"保存"才生效。给朋友配置时不用手敲那一长串
+                val url = raw?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                when {
+                    url != null -> {
+                        relay = url
+                        qrMsg = "✓ 已识别服务器地址，点“保存”生效"
+                    }
+                    // 旧的令牌二维码格式(服务器出问题时才用得到)
+                    pair != null -> {
+                        store.openId = pair.first
+                        store.authorization = pair.second
+                        store.credUpdatedAt = System.currentTimeMillis()
+                        Api.openId = pair.first
+                        Api.authorization = pair.second
+                        qrMsg = "✓ 已导入令牌"
+                    }
+                    else -> qrMsg = "没有识别到服务器地址，也没有识别到令牌二维码"
                 }
             }.start()
         }
@@ -983,10 +1133,15 @@ fun SettingsDialog(store: Store, onSave: () -> Unit) {
                 TextButton(onClick = {
                     qrLauncher.launch(PickVisualMediaRequest(
                         ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }) { Text("手动导入", fontSize = 13.sp) }
+                }) { Text("从二维码图片填写", fontSize = 13.sp) }
                 qrMsg?.let {
                     Text(it, fontSize = 13.sp,
-                        color = if (it.startsWith("✓")) FreeFg else Color(0xCC3322))
+                        color = if (it.startsWith("✓")) FreeFg else Color(0xFFCC3322))
+                }
+                Spacer(Modifier.height(6.dp))
+                val version = versionName(context)
+                if (version.isNotEmpty()) {
+                    Text("充电桩速查 版本 $version", fontSize = 12.sp, color = Color(0xFF8A919F))
                 }
             }
         },

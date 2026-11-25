@@ -2,6 +2,10 @@ package com.jumpwang.evcharge
 
 import android.app.Activity
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.drawable.BitmapDrawable
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
@@ -84,7 +88,21 @@ private fun installOfflineTiles(context: Context): File {
     return out
 }
 
-private fun buildMap(context: Context, stations: List<Station>, target: Station?): MapView {
+/** 有现场记录的桩在地图上的标记: 绿色圆点, 白色描边。平台登记的桩用控件默认的图钉 */
+private fun recordedDot(context: Context): BitmapDrawable {
+    val d = context.resources.displayMetrics.density
+    val size = (26 * d).toInt()
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val c = Canvas(bmp)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.color = 0xFFFFFFFF.toInt()
+    c.drawCircle(size / 2f, size / 2f, size / 2f, paint)
+    paint.color = 0xFF00A870.toInt()
+    c.drawCircle(size / 2f, size / 2f, size / 2f - 3 * d, paint)
+    return BitmapDrawable(context.resources, bmp)
+}
+
+private fun buildMap(context: Context, stations: List<Station>, target: Station?, fixes: Map<String, PileFix>): MapView {
     Configuration.getInstance().apply {
         userAgentValue = context.packageName
         // 完全离线使用。把控件的工作目录指到 App 自己的缓存里, 它不会去写外部存储
@@ -115,14 +133,24 @@ private fun buildMap(context: Context, stations: List<Station>, target: Station?
     map.zoomController.setVisibility(CustomZoomButtonsController.Visibility.SHOW_AND_FADEOUT)
 
     var targetMarker: Marker? = null
+    var dot: BitmapDrawable? = null            // 有现场记录的桩用的绿点, 用到时才画
     stations.forEach { s ->
         val lat = s.lat ?: return@forEach
         val lng = s.lng ?: return@forEach
+        // 传进来的 Station 里, 有现场记录的桩坐标已经是记录的位置; 这里按编号查它有没有记录
+        val f = s.gid?.let { fixes[it] }
         Marker(map).apply {
             position = GeoPoint(lat, lng)
-            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)   // 针尖对准坐标
             title = s.name
-            snippet = s.address ?: ""
+            if (f != null) {
+                if (dot == null) dot = recordedDot(context)
+                setIcon(dot)
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)   // 圆点没有针尖, 中心对准坐标
+                snippet = "现场记录：" + (f.namesText ?: "${f.n} 条未署名")
+            } else {
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)   // 针尖对准坐标
+                snippet = s.address ?: ""
+            }
             map.overlays.add(this)
             if (target != null && s.id == target.id) targetMarker = this
         }
@@ -151,8 +179,12 @@ private fun buildMap(context: Context, stations: List<Station>, target: Station?
  * 全屏离线地图, 作为一层盖在主界面上。有两种用法:
  *  - 指定目标桩(targetId): 以它为中心, 弹出它的名称和地址, 可以改用手机上的地图 App 打开
  *  - 不指定(targetId 为 null): 全校视图, 居中学校中心, 只用来总览所有桩的位置
- * 两种用法都会标出所有已知位置的桩, 点标记可看名称和地址。
- * 不用弹窗(Dialog)承载: 实测在弹窗里, 嵌入的地图控件拿不到确定的高度(2026-11-23 模拟器)。
+ * 两种用法都会标出所有已知位置的桩, 点标记可看名称。不用弹窗(Dialog)承载: 实测在弹窗里,
+ * 嵌入的地图控件拿不到确定的高度(2026-11-23 模拟器)。
+ *
+ * 位置来源: [stations] 里每台桩的坐标, 调用方已经换成"有现场记录就用记录的位置"。
+ * [fixes] 是现场记录(桩编号 -> 结果): 有记录的桩画成绿点, 点开写明是谁提供的; 地图下方写明目标桩的位置来自哪里。
+ * [onRecord] 不为 null 时, 看某一台桩时下面有"我就在桩旁，记录位置"的入口
  */
 @Composable
 fun StationMapScreen(
@@ -160,9 +192,13 @@ fun StationMapScreen(
     targetId: Long?,
     onOpenInApp: (Station) -> Unit,   // 改用手机上的地图 App 打开
     onDismiss: () -> Unit,
+    fixes: Map<String, PileFix> = emptyMap(),
+    onRecord: ((Station) -> Unit)? = null,
 ) {
     val target = targetId?.let { id -> stations.firstOrNull { it.id == id } }
     if (targetId != null && target == null) return
+    val targetFix = target?.gid?.let { fixes[it] }
+    val anyFix = stations.any { it.gid != null && fixes.containsKey(it.gid) }
     val view = LocalView.current
     var map by remember { mutableStateOf<MapView?>(null) }
     DisposableEffect(Unit) {
@@ -196,7 +232,7 @@ fun StationMapScreen(
             }
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 AndroidView(
-                    factory = { ctx -> buildMap(ctx, stations, target).also { map = it } },
+                    factory = { ctx -> buildMap(ctx, stations, target, fixes).also { map = it } },
                     // 这个控件会把内容画到自身边界之外(实测向上溢出约 28 像素, 盖住标题), 必须裁剪
                     modifier = Modifier.fillMaxSize().clipToBounds(),
                 )
@@ -206,13 +242,36 @@ fun StationMapScreen(
                     fontSize = 10.sp, color = Color(0xFF8A919F),
                 )
             }
-            target?.address?.let {
+            // 图例: 画面上有绿点时才需要
+            if (anyFix) {
                 Text(
-                    it,
-                    Modifier.fillMaxWidth().navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    fontSize = 13.sp, color = Color.Gray,
+                    "● 绿点：有现场记录的位置　图钉：平台登记的位置（可能不准）",
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                    fontSize = 11.sp, color = FreeFg,
                 )
+            }
+            if (target != null) {
+                Column(
+                    Modifier.fillMaxWidth().navigationBarsPadding()
+                        .padding(start = 16.dp, end = 16.dp, top = 4.dp),
+                ) {
+                    if (targetFix != null) {
+                        Text("位置来自现场记录：${targetFix.topText}", fontSize = 13.sp, color = FreeFg)
+                        targetFix.restText?.let {
+                            Text(it, fontSize = 12.sp, color = Color.Gray, modifier = Modifier.padding(top = 2.dp))
+                        }
+                        if (targetFix.tied) {
+                            Text("记录不一致：最多和第二多的两组一样多，需要更多人记录",
+                                fontSize = 12.sp, color = Color(0xFFCC3322), modifier = Modifier.padding(top = 2.dp))
+                        }
+                    } else {
+                        Text("平台登记的位置，可能不准" + (target.address?.let { "。$it" } ?: ""),
+                            fontSize = 13.sp, color = Color.Gray)
+                    }
+                    if (onRecord != null && target.gid != null) {
+                        TextButton(onClick = { onRecord(target) }) { Text("我就在桩旁，记录位置", color = FreeFg) }
+                    }
+                }
             }
         }
     }

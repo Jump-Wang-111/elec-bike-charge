@@ -4,7 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** 本地持久化：桩列表 + 访问令牌 */
+/** 本地持久化：桩列表 + 访问令牌 + 上一次取到的现场记录的桩位置 */
 class Store(context: Context) {
     private val sp = context.getSharedPreferences("evcharge", Context.MODE_PRIVATE)
 
@@ -26,6 +26,27 @@ class Store(context: Context) {
     var relayUrl: String
         get() = sp.getString("relayUrl", "") ?: ""
         set(v) = sp.edit().putString("relayUrl", v).apply()
+
+    // ------- 现场记录的桩位置(从令牌服务取回来的)。本机存一份上一次取到的, 取不到新的时用它 -------
+    /** 本机存的那一份, 以及它是几点取到的。读不出来时返回空表和 0, 并在日志里记下原因(不让 App 起不来) */
+    fun loadFixes(): Pair<Map<String, PileFix>, Long> {
+        val text = sp.getString("fixes", null) ?: return emptyMap<String, PileFix>() to 0L
+        return try {
+            parseStoredFixes(text)
+        } catch (e: Exception) {
+            android.util.Log.w("EvCharge", "本机存的现场记录读不出来, 当作还没有记录", e)
+            emptyMap<String, PileFix>() to 0L
+        }
+    }
+
+    fun saveFixes(fixes: Map<String, PileFix>, fetchedAt: Long) {
+        sp.edit().putString("fixes", encodeStoredFixes(fixes, fetchedAt)).apply()
+    }
+
+    /** 上次上传现场记录时填的名字, 下次自动填上 */
+    var fixName: String
+        get() = sp.getString("fixName", "") ?: ""
+        set(v) = sp.edit().putString("fixName", v).apply()
 
     // ------- 桩列表 -------
     fun loadStations(): MutableList<Station> {

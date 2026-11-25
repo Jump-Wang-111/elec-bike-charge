@@ -32,7 +32,10 @@ enum class LocateAction { NONE, ASK_PERMISSION, OPEN_APP_SETTINGS, OPEN_LOCATION
 /** 取不到位置的原因, 以及用户可以做的一件事(没有就是 NONE) */
 class LocateFailure(val reason: String, val action: LocateAction = LocateAction.NONE, val actionLabel: String = "")
 
-/** 取一次当前位置。位置只在这台手机上用来算距离, 不发送到任何地方 */
+/**
+ * 取一次当前位置。"按距离排序"时位置只在这台手机上计算, 不发送到任何地方;
+ * 只有用户在"记录位置"页面点了"上传", 当时的位置(连同填的名字)才会发给令牌服务
+ */
 object Locator {
     /** 最多等多久。过了这个时间还没取到就报告失败 */
     const val WAIT_MS = 8000L
@@ -58,9 +61,12 @@ object Locator {
      *  - 每收到一个结果, 如果它比之前收到的精度更高(accuracy 更小), 就调用一次 [onFix]。
      *    所以调用方先拿到的可能是网络定位, 几秒后又被 GPS 的结果替换
      *  - GPS 出了结果就结束(GPS 之后不会再有更准的); 否则等满 [WAIT_MS]
+     *  - 记录桩的位置时传 [settleMs] 大于 0: 取到第一个卫星定位之后再等这么久, 这期间继续收卫星定位的结果,
+     *    精度更高的替换掉之前的(最多一共等 [WAIT_MS] + [settleMs])。按距离排序不传, 行为不变
      * 返回 null 表示拿到过位置; 否则返回原因。调用前必须已有定位权限。
+     * ([settleMs] 放在 [onFix] 前面: 这样调用方可以把 onFix 写在括号外面)
      */
-    suspend fun locate(context: Context, onFix: (Fix) -> Unit): LocateFailure? {
+    suspend fun locate(context: Context, settleMs: Long = 0L, onFix: (Fix) -> Unit): LocateFailure? {
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val existing = CANDIDATES.filter { it in lm.allProviders }
         if (existing.isEmpty()) return LocateFailure("这台设备没有定位功能")
@@ -112,6 +118,16 @@ object Locator {
                 if (p == LocationManager.GPS_PROVIDER) break
             }
             jobs.forEach { it.cancel() }                // 没出结果的来源不再等: 取消登记
+            // 记录桩的位置时(settleMs > 0): 取到第一个卫星定位之后再等 settleMs, 这期间继续收卫星定位的结果,
+            // 精度更高的替换掉之前的。按距离排序不传这个参数, 行为不变
+            if (settleMs > 0 && best?.provider == LocationManager.GPS_PROVIDER) {
+                settleGps(lm, settleMs) { fix ->
+                    if (fix.accuracyM < best!!.accuracyM) {
+                        best = fix
+                        onFix(fix)
+                    }
+                }
+            }
             if (best != null) null
             else {
                 val parts = notes + pending.map { "${label(it)} 没有结果" }
@@ -123,6 +139,39 @@ object Locator {
     private fun isLocationEnabled(lm: LocationManager): Boolean =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) lm.isLocationEnabled
         else CANDIDATES.any { it in lm.allProviders && lm.isProviderEnabled(it) }
+
+    /** 在 [durationMs] 这么久里持续接收卫星定位, 每个结果(60 秒以内的)都调用一次 [onFix]。时间到了或者协程被取消时取消登记 */
+    private suspend fun settleGps(lm: LocationManager, durationMs: Long, onFix: (Fix) -> Unit) =
+        coroutineScope {
+            val queue = Channel<Location>(Channel.CONFLATED)
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) { queue.trySend(location) }
+                override fun onProviderEnabled(provider: String) {}
+                override fun onProviderDisabled(provider: String) {}
+                @Deprecated("被 Android 废弃的回调, 接口里仍然有")
+                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+            }
+            try {
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0L, 0f, listener, Looper.getMainLooper())
+                val deadline = SystemClock.elapsedRealtime() + durationMs
+                while (true) {
+                    val left = deadline - SystemClock.elapsedRealtime()
+                    if (left <= 0) break
+                    val loc = withTimeoutOrNull(left) { queue.receive() } ?: break
+                    val ageMs = maxOf(
+                        (SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos) / 1_000_000,
+                        System.currentTimeMillis() - loc.time)
+                    if (ageMs > MAX_AGE_MS) continue
+                    onFix(Fix(
+                        pos = Geo.wgs84ToGcj02(loc.latitude, loc.longitude),
+                        accuracyM = if (loc.hasAccuracy()) loc.accuracy else Float.POSITIVE_INFINITY,
+                        provider = LocationManager.GPS_PROVIDER, atMs = loc.time,
+                    ))
+                }
+            } finally {
+                lm.removeUpdates(listener)
+            }
+        }
 
     /** 向一个定位来源登记一次, 把收到的第一个结果返回, 然后取消登记。协程被取消时会取消登记 */
     private suspend fun firstFix(lm: LocationManager, provider: String): Location? =

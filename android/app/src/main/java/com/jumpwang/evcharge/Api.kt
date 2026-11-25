@@ -4,8 +4,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
@@ -238,6 +240,71 @@ object Api {
                     o.optString("name").ifEmpty { null })
             }
             return out
+        }
+    }
+
+    /** 向令牌服务发一次请求, 返回 (HTTP 状态码, 回应正文)。连不上、回应没传完时抛 NetworkException 并说明原因 */
+    private fun relayCall(req: Request): Pair<Int, String> {
+        val t0 = System.nanoTime()
+        val resp = try {
+            relayClient.newCall(req).execute()
+        } catch (e: java.io.IOException) {
+            throw NetworkException("请求令牌服务没有成功（${describe(e)}，用时 ${elapsedSec(t0)} 秒）")
+        }
+        resp.use {
+            val text = try {
+                it.body?.string() ?: throw NetworkException("令牌服务没有返回内容（HTTP ${it.code}）")
+            } catch (e: java.io.IOException) {
+                throw NetworkException("令牌服务的回应没有传完（${describe(e)}，用时 ${elapsedSec(t0)} 秒）")
+            }
+            return it.code to text
+        }
+    }
+
+    /**
+     * 从令牌服务取现场记录的桩位置(GCJ-02): 桩编号 -> 分组后的结果(每台桩记录最多的一组)。
+     * 必须放在 IO 线程调用。失败时抛 NetworkException, 消息说明原因
+     */
+    fun fetchFixes(baseUrl: String): Map<String, PileFix> {
+        val (code, text) = relayCall(Request.Builder().url(relayUrl(baseUrl, "/fixes")).get().build())
+        if (code == 404) {
+            throw NetworkException("令牌服务没有这个接口（HTTP 404）：服务器还没有更新到带现场记录的版本")
+        }
+        if (code != 200) {
+            val msg = try { JSONObject(text).optString("msg") } catch (e: Exception) { "" }
+            throw NetworkException(msg.ifEmpty { "令牌服务返回 HTTP $code" })
+        }
+        return try {
+            parseFixes(text)
+        } catch (e: IllegalStateException) {
+            throw NetworkException(e.message ?: "位置记录格式异常")
+        }
+    }
+
+    /**
+     * 上传一条现场记录(桩编号、位置 GCJ-02、精度、名字), 返回服务器分组之后这台桩的结果。
+     * 必须放在 IO 线程调用。服务器认为不合格(位置不在学校范围、精度超限、名字太长等)时,
+     * 它给的原因原样放在消息里
+     */
+    fun uploadFix(baseUrl: String, gid: String, lat: Double, lng: Double, acc: Float, name: String): PileFix {
+        val body = JSONObject().put("gid", gid)
+            .put("lat", Math.round(lat * 1e6) / 1e6)
+            .put("lng", Math.round(lng * 1e6) / 1e6)
+            .put("acc", Math.round(acc * 10) / 10.0)
+            .put("name", name)
+        val req = Request.Builder()
+            .url(relayUrl(baseUrl, "/fix"))
+            .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        val (code, text) = relayCall(req)
+        if (code != 200) {
+            val msg = try { JSONObject(text).optString("msg") } catch (e: Exception) { "" }
+            throw NetworkException(msg.ifEmpty { "令牌服务返回 HTTP $code" })
+        }
+        return try {
+            parseUploadedFix(gid, text)
+        } catch (e: IllegalStateException) {
+            throw NetworkException(e.message ?: "位置记录格式异常")
         }
     }
 }
