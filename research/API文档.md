@@ -134,8 +134,11 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 | `GET /devices?key=&gids=G1,G2` | 返回这几台桩在平台登记的位置（来自服务器每 2 小时拉一次的位置表） |
 | `POST /fix?key=` | 上传一条现场记录：请求体 `{gid, lat, lng, acc, name}`（桩编号、纬度、经度、精度米、名字可以不填，坐标是 GCJ-02）。返回这台桩分组后的结果 |
 | `GET /fixes?key=` | 返回每台桩分组后的位置 `{ok, fixes: {桩编号: {n, lat, lng, names, second, others, farM, updated}}}` |
+| `GET /app/latest?key=` | 返回 App 最新发布的版本 `{ok, release: {versionCode, versionName, size, sha256, notes, published, signer, file}}`；还没发布过时 `release` 为 null |
+| `GET /app/apk?key=` | 返回最新发布的安装包(约 18 MB)，支持 `Range` 断点续传(206；起点超出文件回 416) |
 
 `/fix` 的检查和分组规则、存储、维护工具见《事故复盘与机制契约.md》第十八节。
+`/app` 两个接口的内容、发布和撤掉的命令见第十九节。
 平台自己的接口里设备的坐标只有 `getNearDevice.do` 返回的那一套（见上面"设备位置"一节），这些接口不改变它：
 有现场记录的桩由 App 改用记录的位置。
 
@@ -167,9 +170,13 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 - `mitm/fetch_devices.py` - 服务器定时任务用的位置表拉取脚本（每页请求前重读令牌）
 - `mitm/selftest_fetch_devices.py` - 拉取脚本的本地回归（模拟平台，不联网）
 - `mitm/patch_token_store.py`、`mitm/patch_token_store_gids.py`、`mitm/patch_token_store_fixes.py` - 给服务器上的令牌服务就地加接口（/devices、按编号过滤、/fix 与 /fixes）
-- `mitm/selftest_token_store.py` - 令牌服务的本地回归（三个补丁 + 接口行为，110 项）
+- `mitm/selftest_token_store.py` - 令牌服务的本地回归（四个补丁 + 接口行为，176 项）
 - `mitm/fixes_tool.py` - 在服务器上列出、删除现场记录的桩位置
 - `mitm/deploy_fixes.sh` - 部署 /fix 与 /fixes（不带参数只核对，--run 执行）
+- `mitm/patch_token_store_app.py` - 给令牌服务就地加 /app/latest 与 /app/apk（App 更新）
+- `mitm/app_release.py` - 在服务器上发布、查看、回退、撤掉 App 的版本（装在 /opt/mitm）
+- `mitm/publish_apk.py` - 在本机发布 App 的新版本（读版本号、核对签名指纹、上传、让服务器核对）
+- `mitm/deploy_app.sh` - 部署 /app 两个接口和发布工具（不带参数只核对，--run 执行）
 - `mitm/vps.py` - 从本机连服务器执行命令、脚本、上传下载
 - `mitm/push_token.py` - 服务器上推送令牌的程序：把新令牌发给令牌服务，再读回来核对（2026-11-25 起"推送成功"以这个核对为准）
 - `mitm/selftest_push.py` - 推送、确认、重试、续期脚本判定的本地回归（63 项，模拟的令牌服务；只能在服务器上跑）
@@ -186,5 +193,6 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 - `_sort/osm/campus.osm.json` - 学校周边的 OpenStreetMap 地物(2026-11-25 下载; 没有充电桩, 校园主体里只有 44 个有名字的地物)
 - `_sort/osm_campus.py`、`_sort/osm_piles.py`、`_sort/osm_stats.py` - 列出校内有名字的地物; 每台桩到各建筑的距离; 52 台的平台坐标各落在哪个区域
 - `_sort/pos_map.py` - 把离线瓦片拼成地图, 标出桩的平台坐标和 OpenStreetMap 的建筑轮廓(图片在 `_sort/shots_pos/`)
+- `_upd/` - 测试 App 更新用的工具: 构建两个只差版本号的安装包、断线代理、操作模拟器、经公网下载的测试(见《事故复盘与机制契约.md》第十九节)
 - `_sort/amap_piles.py` - 用高德自己的数据核对平台给的桩坐标(平台坐标落在高德的哪里、离高德上同名的楼多远)
 - `mitm/probe_location.sh` - 在服务器上只读查询平台另外几个可能带位置的接口(输出保存在 `_sort/probe_platform.txt`)
