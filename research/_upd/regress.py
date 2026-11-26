@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """回归: 在模拟器里装的 App 上把原有的几项功能各走一遍(做了"App 内更新"之后, 在最终的包上再跑一遍用)。
 前提: 模拟器已启动, 装着要测的版本(先用 pm path 确认在); 本机的测试用令牌服务(research/_fix/test_server.py)在运行。
+每次重开模拟器之后, 只跑后面几步之前要先 `python -I research/_sort/mock.py setup`(模拟定位来源不会跨重启保留),
+否则排序用的不是指定的位置, 距离会和独立计算对不上。
   python -I research/_upd/regress.py prepare   App 的服务器地址指向测试服务; 授予定位权限; 给测试服务写一份位置表(用预置名单);
                                               重建模拟定位来源; 从全校页加入 3 台桩(首页预置的桩没有编号和坐标, 排不了序)
   python -I research/_upd/regress.py school    全校页按距离排序, 52 行与独立计算逐行比对
@@ -159,10 +161,12 @@ def home():
     report(len(got) >= 2 and got == want, '首页有坐标的卡片按距离排在前面的部分', 'App: %s; 独立计算: %s' % (got, want))
     no_info = [l.strip() for l in out.splitlines() if '还没有这台桩的信息' in l]
     if not no_info:
-        # 这些桩排在最后; 有坐标的卡片多时一屏装不下, 往下滚一屏再读
+        # 这些桩排在最后; 有坐标的卡片多时一屏装不下, 往下滚一屏再读, 读完滚回顶部(后面的步骤从第一张卡片开始)
         drive.sh('input', 'swipe', '540', '1900', '540', '700', '500')
         time.sleep(1.5)
         no_info = [t for t in drive.texts() if '还没有这台桩的信息' in t]
+        drive.sh('input', 'swipe', '540', '700', '540', '2100', '500')
+        time.sleep(1.5)
     report(len(no_info) >= 1, '没有信息的桩排在后面并写明原因', '%d 台' % len(no_info))
 
 
@@ -197,6 +201,10 @@ def record():
 def misc():
     print('== 查看地图、改名、删除')
     drive.launch(3)
+    close_overlay()          # 上一轮可能把地图或别的页面留着
+    # 从列表顶部开始: 排在前面的是有坐标的卡片(要在 school、home 之后跑), 没有坐标的预置桩点"查看位置"只会弹提示
+    drive.sh('input', 'swipe', '540', '700', '540', '2100', '500')
+    time.sleep(1.5)
     rows = row_nodes()
     if not rows:
         report(False, '首页上有带坐标的卡片')
@@ -205,8 +213,10 @@ def misc():
     drive.sh('input', 'tap', str(btn[2]), str(btn[3]))
     time.sleep(3.5)
     ts = drive.texts()
-    report(any('图钉：平台登记的位置' in t for t in ts) and any('位置来自' in t or '平台登记的' in t for t in ts) and any(t == '用地图App打开' for t in ts),
-           '查看位置打开地图', [t for t in ts if '位置来自' in t or '图钉' in t][:2])
+    # 地图页面一定有的: 桩名、"用地图App打开"、底下的来源说明(这台桩有现场记录时是"位置来自现场记录…"并带图例, 没有时是"平台登记的位置…"但没有图例)
+    src = [t for t in ts if '位置来自' in t or '平台登记的位置' in t]
+    report(name in ts and any(t == '用地图App打开' for t in ts) and bool(src),
+           '查看位置打开地图', src[:1] or ts[:4])
     close_overlay()
     rc, out = run('research/_sort/home_rename.py', name, 'append:x')
     report(rc == 0 and name + 'x' in drive.texts(), '改名', out.replace('\n', ' ')[-100:])
