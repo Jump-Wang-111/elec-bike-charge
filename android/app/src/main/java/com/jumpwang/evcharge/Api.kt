@@ -2,6 +2,7 @@ package com.jumpwang.evcharge
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -19,7 +20,7 @@ class NetworkException(msg: String) : Exception(msg)
 
 /**
  * 把异常写成一行: 每一层都是"类名: 消息", 后面每一项是前面一项的原因, 用" ← "连接。
- * App 不自动重试, 失败的原因要原样给用户看, 由用户决定什么时候再刷新
+ * App 不自动重试(下载安装包是唯一的例外, 见 Updater), 失败的原因要原样给用户看, 由用户决定什么时候再刷新
  */
 internal fun describe(e: Throwable): String {
     val parts = ArrayList<String>()
@@ -46,6 +47,12 @@ object Api {
     private val relayClient = OkHttpClient.Builder()
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(50, TimeUnit.SECONDS) // 中继可能需要拉起小程序重扫，耗时较长
+        .build()
+
+    // 下载安装包单独用一个客户端: 两次收到数据之间最多等 60 秒(文件有十几 MB, 网络慢时不能按接口的超时算)
+    private val downloadClient = OkHttpClient.Builder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
     var openId: String = ""
@@ -306,5 +313,32 @@ object Api {
         } catch (e: IllegalStateException) {
             throw NetworkException(e.message ?: "位置记录格式异常")
         }
+    }
+
+    /** 问令牌服务最新发布的版本。还没有发布过时返回 null。必须放在 IO 线程调用。失败时抛 NetworkException, 消息说明原因 */
+    fun fetchLatestRelease(baseUrl: String): AppRelease? {
+        val (code, text) = relayCall(Request.Builder().url(relayUrl(baseUrl, "/app/latest")).get().build())
+        if (code == 404) {
+            throw NetworkException("令牌服务没有这个接口（HTTP 404）：服务器还没有更新到带应用更新功能的版本")
+        }
+        if (code != 200) {
+            val msg = try { JSONObject(text).optString("msg") } catch (e: Exception) { "" }
+            throw NetworkException(msg.ifEmpty { "令牌服务返回 HTTP $code" })
+        }
+        return try {
+            parseLatestRelease(text)
+        } catch (e: IllegalStateException) {
+            throw NetworkException(e.message ?: "版本信息格式异常")
+        }
+    }
+
+    /**
+     * 准备一个"下载安装包"的请求(从第 fromByte 个字节开始; 为 0 时是要整个文件), 还没有发出。
+     * 返回 okhttp3.Call 是为了让调用方在暂停、取消时能把它掐断。必须放在 IO 线程调用
+     */
+    fun apkDownloadCall(baseUrl: String, fromByte: Long): Call {
+        val b = Request.Builder().url(relayUrl(baseUrl, "/app/apk")).get()
+        if (fromByte > 0) b.header("Range", "bytes=$fromByte-")
+        return downloadClient.newCall(b.build())
     }
 }

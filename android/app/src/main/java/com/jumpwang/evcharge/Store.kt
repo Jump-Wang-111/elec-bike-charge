@@ -48,6 +48,12 @@ class Store(context: Context) {
         get() = sp.getString("fixName", "") ?: ""
         set(v) = sp.edit().putString("fixName", v).apply()
 
+    // ------- App 更新 -------
+    /** 用户点过"暂不更新"的那个版本的版本号(0 = 没有)。这个版本不在首页提示; 出了更新的版本会再提示 */
+    var updateSnoozed: Long
+        get() = sp.getLong("updateSnoozed", 0L)
+        set(v) = sp.edit().putLong("updateSnoozed", v).apply()
+
     // ------- 桩列表 -------
     fun loadStations(): MutableList<Station> {
         val arr = sp.getString("stations", null) ?: run {

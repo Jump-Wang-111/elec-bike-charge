@@ -17,8 +17,11 @@ android {
         applicationId = "com.jumpwang.evcharge"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        // 版本号。不带参数时就是这里的正式值。
+        // 测试"App 内更新"要用两个只差版本号的包, 所以允许构建时临时覆盖:
+        //   gradle :app:assembleDebug -PevchargeVersionCode=3 -PevchargeVersionName=1.2-rc
+        versionCode = (providers.gradleProperty("evchargeVersionCode").orNull ?: "4").toInt()
+        versionName = providers.gradleProperty("evchargeVersionName").orNull ?: "1.2"
     }
 
     buildTypes {

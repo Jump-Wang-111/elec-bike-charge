@@ -16,6 +16,8 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,11 +64,13 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -165,6 +169,8 @@ fun App() {
     var fixesError by remember { mutableStateOf<String?>(null) }       // 最近一次取现场记录失败的原因
     var recording by remember { mutableStateOf<RecTarget?>(null) }     // 要现场记录位置的桩(不为 null 时盖着记录页面)
     var showFixHelp by remember { mutableStateOf(false) }              // 说明页
+    // 更新页面(有新版本时从首页的提示或设置页进来)。转屏时系统会重建页面, 用 rememberSaveable 让它不会自己关掉
+    var showUpdate by rememberSaveable { mutableStateOf(false) }
     val homeListState = rememberLazyListState()
     val permissionReply = remember { PendingPermissionReply() }
     val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
@@ -536,6 +542,10 @@ fun App() {
         }
         // 现场记录另外去取, 不耽误状态刷新(令牌服务连不上时要等几秒才超时)
         launch { loadFixes() }
+        // App 更新: 清掉已经装上的旧版本留下的安装包, 并自动查一次有没有新版本
+        // (每个进程只查一次; 没有配置令牌服务地址时不查; 查不成不重试, 原因记在设置页里)
+        Updater.init(context)
+        Updater.autoCheck(context, store.relayUrl)
         refreshAll()
     }
 
@@ -589,6 +599,22 @@ fun App() {
             },
         ) { pad ->
             Column(Modifier.padding(pad).fillMaxSize()) {
+                // 有新版本时在最上面提示(点它进更新页面)。下载中、下好了、没有下完时也在这里显示
+                val updateCheck by Updater.check.collectAsState()
+                val updateJob by Updater.job.collectAsState()
+                updateBannerText(updateCheck, updateJob, store.updateSnoozed)?.let { text ->
+                    Surface(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+                            .clickable { showUpdate = true },
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFFFF3DF),
+                    ) {
+                        Text(
+                            text, color = Color(0xFF9A5B00), fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
+                    }
+                }
                 // 选了"按距离排序"但取不到位置时, 原因和能做的事写在这里。
                 // 取不到位置的原因首页和全校页共用一份, 打开或关闭全校页时清掉, 免得一个页面上做的事另一个页面跟着提示
                 locateFailure?.let {
@@ -742,10 +768,15 @@ fun App() {
             )
         }
         if (showFixHelp) FixHelpScreen(onDismiss = { showFixHelp = false })
+
+        // 更新页面(盖在最上面): 从首页顶部的提示或设置页进来。关掉它不会中断下载
+        if (showUpdate) {
+            UpdateScreen(store = store, baseUrl = store.relayUrl, onDismiss = { showUpdate = false })
+        }
     }
 
     // ---------- 弹窗 ----------
-    if (showSettings) SettingsDialog(store) {
+    if (showSettings) SettingsDialog(store, onOpenUpdate = { showSettings = false; showUpdate = true }) {
         Api.openId = store.openId
         Api.authorization = store.authorization
         tokenExpired = false
@@ -1071,12 +1102,16 @@ private fun versionName(context: Context): String =
     try { context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "" }
     catch (e: Exception) { "" }
 
+/** 设置弹窗。[onOpenUpdate] 用户点了"更新到某个版本"时调用(关掉这个弹窗, 打开更新页面); [onSave] 保存或关闭时调用 */
 @Composable
-fun SettingsDialog(store: Store, onSave: () -> Unit) {
+fun SettingsDialog(store: Store, onOpenUpdate: () -> Unit, onSave: () -> Unit) {
     val context = LocalContext.current
     var relay by remember { mutableStateOf(store.relayUrl) }
     var qrMsg by remember { mutableStateOf<String?>(null) }
     val credTime = store.credUpdatedAt
+    // App 更新: 检查的结果和下载的进度都在 Updater 里(启动时自动查过一次)
+    val updateCheck by Updater.check.collectAsState()
+    val updateJob by Updater.job.collectAsState()
 
     val qrLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -1115,7 +1150,7 @@ fun SettingsDialog(store: Store, onSave: () -> Unit) {
         onDismissRequest = {},
         title = { Text("设置") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = relay, onValueChange = { relay = it },
                     label = { Text("令牌服务地址") },
@@ -1138,7 +1173,29 @@ fun SettingsDialog(store: Store, onSave: () -> Unit) {
                     Text(it, fontSize = 13.sp,
                         color = if (it.startsWith("✓")) FreeFg else Color(0xFFCC3322))
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(14.dp))
+                // App 更新: 这里可以手动检查; 每次打开 App 时也会自动查一次(用的是已经保存的地址)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("更新", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    TextButton(
+                        onClick = { Updater.check(context, store.relayUrl, manual = true) },
+                        enabled = store.relayUrl.isNotEmpty() && updateCheck !is CheckState.Running,
+                    ) { Text("检查更新", fontSize = 13.sp) }
+                }
+                Text(
+                    updateStatusText(updateCheck, updateJob, store.relayUrl.isNotEmpty()),
+                    fontSize = 13.sp,
+                    color = if (updateCheck is CheckState.Failed) Color(0xFFCC3322) else Color(0xFF5B6B7F),
+                )
+                val newRelease = updateJob.release ?: (updateCheck as? CheckState.Found)?.release
+                if (newRelease != null) {
+                    TextButton(onClick = onOpenUpdate) { Text("更新到 ${newRelease.versionName}", fontSize = 13.sp) }
+                }
+                Text(
+                    "每次打开 App 时会自动向令牌服务查询一次有没有新版本。查询只取版本号，不发送手机上的信息。",
+                    fontSize = 12.sp, color = Color(0xFF8A919F),
+                )
+                Spacer(Modifier.height(10.dp))
                 val version = versionName(context)
                 if (version.isNotEmpty()) {
                     Text("充电桩速查 版本 $version", fontSize = 12.sp, color = Color(0xFF8A919F))

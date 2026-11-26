@@ -6,6 +6,9 @@
          按距离排序时位置只在本机计算, 不发送; 只有用户在"记录位置"页面点了"上传", 当时的位置(和填的名字)才发给令牌服务 -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- App 内更新: 下载好新版本的安装包之后, 要交给 Android 系统的安装器去装, 需要这个权限。
+         它不是运行时权限: 第一次安装新版本时, 系统让用户在设置里给这个 App 打开"允许来自此来源的应用"(只对这一个 App 生效) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- 查看位置: 要知道手机上装了哪些地图 App。Android 11 起 App 默认看不到其他应用, 必须在此声明 -->
     <queries>
@@ -24,6 +27,18 @@
         android:theme="@style/Theme.EvCharge"
         android:usesCleartextTraffic="true"
         android:allowBackup="true">
+
+        <!-- 把缓存目录 updates/ 里下载好的安装包交给系统安装器。文件在这个 App 的私有目录里,
+             别的程序(安装器)要经这个 FileProvider 才读得到; 只开放 updates/ 这一个目录(见 res/xml/update_paths.xml) -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
 
         <activity
             android:name=".MainActivity"
