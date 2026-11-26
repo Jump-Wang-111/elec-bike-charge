@@ -1,18 +1,24 @@
 """本地演练(不连服务器): 用服务器版 token_store.py 的一份拷贝, 验证
-  1. 三个补丁脚本能依次打上: 先增加 GET /devices 接口(patch_token_store.py), 再给它增加按设备编号过滤
-     (patch_token_store_gids.py), 再增加现场记录的桩位置 POST /fix 和 GET /fixes(patch_token_store_fixes.py)。
+  1. 四个补丁脚本能依次打上: 先增加 GET /devices 接口(patch_token_store.py), 再给它增加按设备编号过滤
+     (patch_token_store_gids.py), 再增加现场记录的桩位置 POST /fix 和 GET /fixes(patch_token_store_fixes.py),
+     再增加 App 更新的 GET /app/latest 和 GET /app/apk(patch_token_store_app.py)。
      每个补丁都只新增行, 不删除也不改动原有任何一行; 重复执行是幂等的
   2. 打完补丁的服务: /devices 的行为(整张表、按编号过滤、各种错误情况), 以及原有接口没有被改坏
   3. /fix 与 /fixes: 检查(编号、范围、精度、名字、请求体大小)、分组(一组、两组、并列取先记录的、与上传先后无关)、
      名字的整理和排列、文件(临时文件不残留、损坏、写盘失败、100 条上限)、维护工具 fixes_tool.py、
      20 个请求同时上传、与另一份独立计算的分组结果逐项比对、服务重启后数据还在、限速对新接口也生效
+  4. App 更新: 没发布、发布(app_release.py)、/app/latest 的各项信息、/app/apk 整包下载逐字节一致、
+     各种 Range(开头、中间到末尾、末尾一段、起点超出、写得不对)、版本信息损坏、安装包不在或大小对不上、
+     发布三版只留两版、回退、七种不合格的发布都被拒绝、撤掉发布、服务重启后还在、限速
 用法: python -I mitm/selftest_token_store.py [源文件]
-     源文件默认是 mitm/_server_token_store.py(三个补丁都没打的版本, 含密钥, 仅本地使用)。
-     也可以给一份线上文件的拷贝(已带前两个补丁): 此时前两个补丁应报告 already patched, 第三个正常打上。
+     源文件默认是 mitm/_server_token_store.py(四个补丁都没打的版本, 含密钥, 仅本地使用)。
+     也可以给一份线上文件的拷贝(已带前几个补丁): 此时那几个补丁应报告 already patched, 其余正常打上。
      在服务器上部署之前, 就是用线上文件的副本来跑一遍。
 服务对每个地址每分钟限 60 个请求, 所以检查项分成几个服务实例来跑, 每个实例的计数从头开始。
 """
 import difflib
+import hashlib
+import http.client as httpclient     # 本文件里已经有一个叫 http 的函数, 所以换个名字
 import json
 import math
 import os
@@ -33,10 +39,11 @@ PY = sys.executable
 SRC = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, '_server_token_store.py')
 KEY = 'selftest-key-0123456789'
 # 每个补丁预期新增的行数
-ADDED = {'patch_token_store.py': 18, 'patch_token_store_gids.py': 20, 'patch_token_store_fixes.py': 212}
+ADDED = {'patch_token_store.py': 18, 'patch_token_store_gids.py': 20, 'patch_token_store_fixes.py': 212,
+         'patch_token_store_app.py': 133}
 # 每个补丁打上之后, 文件里一定有、打之前一定没有的一串字符(用来判断是不是已经打过)
 SENTINEL = {'patch_token_store.py': 'DEVICES_FILE', 'patch_token_store_gids.py': 'def _query',
-            'patch_token_store_fixes.py': 'FIXES_FILE'}
+            'patch_token_store_fixes.py': 'FIXES_FILE', 'patch_token_store_app.py': 'APP_DIR'}
 # 上传类检查用的桩编号(都是预置名单里真实的编号); 基准点在信息科技实验楼南侧
 G1, G2, G3 = 'FFFF000102078890', 'FFFF000102079310', 'FFFF000102108484'
 G4, G5, G6, G0 = 'FFFF000102075629', 'FFFF000102079077', 'FFFF000102124018', 'FFFF000000000000'
@@ -121,7 +128,7 @@ def main():
     srv = tmp + '/token_store.py'
     open(srv, 'w', encoding='utf-8').write(src)
 
-    # 1. 依次打三个补丁
+    # 1. 依次打四个补丁
     def apply(script, first_time):
         before = open(srv, encoding='utf-8').read()
         r = subprocess.run([PY, '-I', os.path.join(HERE, script), srv], capture_output=True)
@@ -145,14 +152,16 @@ def main():
     new = open(srv, encoding='utf-8').read()
     for script in patches:                      # 再执行一遍: 幂等
         apply(script, False)
-    check(open(srv, encoding='utf-8').read() == new, '三个补丁重复执行后内容不变', '')
+    check(open(srv, encoding='utf-8').read() == new, '四个补丁重复执行后内容不变', '')
 
     # 2. 启动打完补丁的服务(换成临时端口、临时路径、测试密钥)
     dev_file, state_file = tmp + '/devices.json', tmp + '/state.json'
     fix_file, fix_lock = tmp + '/fixes.json', tmp + '/fixes.lock'
+    app_dir = tmp + '/app'
     run = re.sub(r'^ACCESS_KEY = .*$', f'ACCESS_KEY = "{KEY}"', new, flags=re.M)
     for a, b in (('"/opt/mitm/data/devices.json"', dev_file), ('"/opt/evcharge/token.json"', state_file),
-                 ('"/opt/evcharge/fixes.json"', fix_file), ('"/opt/evcharge/fixes.lock"', fix_lock)):
+                 ('"/opt/evcharge/fixes.json"', fix_file), ('"/opt/evcharge/fixes.lock"', fix_lock),
+                 ('"/opt/evcharge/app"', app_dir)):
         check(run.count(a) == 1, '路径在文件里恰好出现一次', a)
         run = run.replace(a, f'"{b}"')
 
@@ -485,6 +494,181 @@ def main():
                   f'403 有 {codes.count(403)} 个, 429 有 {codes.count(429)} 个')
             codes = [http('POST', base + '/fix?key=' + KEY, b'{}')[0] for _ in range(2)]
             check(codes == [429, 429], '限速: 超过之后 /fix 也被挡住', str(codes))
+            codes = [http('GET', base + '/app/latest?key=' + KEY)[0], http('GET', base + '/app/apk?key=' + KEY)[0]]
+            check(codes == [429, 429], '限速: 超过之后 /app/latest 和 /app/apk 也被挡住', str(codes))
+
+            # ============ App 更新: /app/latest 与 /app/apk ============
+            def hget(path, headers=None):
+                """带响应头的请求(http() 只返回状态码和正文)。返回 (状态码, 响应头(名字小写), 正文)"""
+                c = httpclient.HTTPConnection('127.0.0.1', svc.port, timeout=10)
+                try:
+                    c.request('GET', path, headers=headers or {})
+                    r = c.getresponse()
+                    return r.status, {x.lower(): v for x, v in r.getheaders()}, r.read()
+                finally:
+                    c.close()
+
+            def release(*args):
+                """运行发布工具 app_release.py(目录换成临时的)。返回 (退出码, 输出)"""
+                r = subprocess.run([PY, '-I', os.path.join(HERE, 'app_release.py'), '--dir', app_dir] + list(args),
+                                   capture_output=True)
+                return r.returncode, (r.stdout + r.stderr).decode('utf-8', 'replace').strip().replace('\r', '').replace('\n', ' | ')
+
+            def upload(name, seed):
+                """把一个假安装包(随机内容)放进 incoming, 相当于上传完了。返回 (内容, SHA-256)"""
+                os.makedirs(app_dir + '/incoming', exist_ok=True)
+                data = bytes(random.Random(seed).randrange(256) for _ in range(300000))
+                open(app_dir + '/incoming/' + name, 'wb').write(data)
+                return data, hashlib.sha256(data).hexdigest()
+
+            def latest():
+                c, h, b = hget(L + '?key=' + KEY)
+                o = json.loads(b) if c == 200 and b[:1] == b'{' else {}
+                return c, o.get('release')
+
+            SIGNER = 'ab' * 32
+            rel_file, prev_file = app_dir + '/release.json', app_dir + '/release.prev.json'
+            L, A = '/app/latest', '/app/apk'        # hget 要的是路径(不带 http://主机:端口)
+            base = restart('App 更新: 新的服务实例')
+            c, rel = latest(); check(c == 200 and rel is None, 'App 更新: 还没发布过, release 为 null', str(c))
+            c, h, b = hget(A + '?key=' + KEY)
+            check(c == 404 and '还没有发布' in b.decode('utf-8', 'replace'), 'App 更新: 还没发布过, /app/apk 应答 404',
+                  f'{c} {b.decode("utf-8", "replace")[:40]}')
+            c, h, b = hget(L); check(c == 403, '/app/latest 无密钥', str(c))
+            c, h, b = hget(A); check(c == 403, '/app/apk 无密钥', str(c))
+            c, h, b = hget(A + '?key=wrong'); check(c == 403, '/app/apk 错密钥', str(c))
+            rc, out = release('rollback'); check(rc == 1 and '不能回退' in out, '发布工具 rollback: 没有上一版时拒绝', f'退出码 {rc}')
+
+            # ---- 发布第一版 ----
+            data1, sha1 = upload('upload-1.apk', 1)
+            rc, out = release('publish', '--file', 'upload-1.apk', '--version-code', '3', '--version-name', '1.2-rc',
+                              '--size', str(len(data1)), '--sha256', sha1, '--signer', SIGNER)
+            check(rc == 0 and '已发布' in out, '发布工具 publish 第一版', f'退出码 {rc} {out[:40]}')
+            c, rel = latest()
+            check(c == 200 and isinstance(rel, dict) and rel.get('versionCode') == 3 and rel.get('versionName') == '1.2-rc'
+                  and rel.get('size') == len(data1) and rel.get('sha256') == sha1 and rel.get('signer') == SIGNER
+                  and rel.get('file') == 'evcharge-3.apk' and rel.get('notes') == '' and rel.get('published'),
+                  'App 更新: 发布之后 /app/latest 带着各项信息', f"{c} {rel if not isinstance(rel, dict) else (rel.get('versionName'), rel.get('size'))}")
+            check(os.path.isfile(app_dir + '/evcharge-3.apk') and not os.listdir(app_dir + '/incoming')
+                  and not os.path.exists(rel_file + '.tmp'), '发布工具: 文件改名放进目录, incoming 清空, 没有留下临时文件', '')
+            c, h, b = hget(A + '?key=' + KEY)
+            check(c == 200 and b == data1 and h.get('content-type', '').startswith('application/vnd.android.package-archive')
+                  and h.get('content-length') == str(len(data1)) and h.get('accept-ranges') == 'bytes' and h.get('etag') == '"%s"' % sha1,
+                  'App 更新: 整包下载, 与发布的文件逐字节一致', f'{c} {len(b)} 字节 类型={h.get("content-type")}')
+            c, h, b = hget(A + '?key=' + KEY, {'Range': 'bytes=0-99'})
+            check(c == 206 and b == data1[:100] and h.get('content-range') == 'bytes 0-99/%d' % len(data1) and h.get('content-length') == '100',
+                  'App 更新: Range 开头 100 个字节', f"{c} {h.get('content-range')}")
+            c, h, b = hget(A + '?key=' + KEY, {'Range': 'bytes=100000-'})
+            check(c == 206 and b == data1[100000:] and h.get('content-range') == 'bytes 100000-%d/%d' % (len(data1) - 1, len(data1)),
+                  'App 更新: Range 从中间到末尾(断点续传)', f'{c} {len(b)} 字节')
+            c, h, b = hget(A + '?key=' + KEY, {'Range': 'bytes=-500'})
+            check(c == 206 and b == data1[-500:] and h.get('content-range') == 'bytes %d-%d/%d' % (len(data1) - 500, len(data1) - 1, len(data1)),
+                  'App 更新: Range 最后 500 个字节', f'{c} {len(b)} 字节')
+            c, h, b = hget(A + '?key=' + KEY, {'Range': 'bytes=%d-' % len(data1)})
+            check(c == 416 and h.get('content-range') == 'bytes */%d' % len(data1) and b == b'', 'App 更新: Range 起点等于文件长度, 416',
+                  f"{c} {h.get('content-range')}")
+            c, h, b = hget(A + '?key=' + KEY, {'Range': 'bytes=99999999-'})
+            check(c == 416 and h.get('content-range') == 'bytes */%d' % len(data1), 'App 更新: Range 起点远超出文件, 416',
+                  f"{c} {h.get('content-range')}")
+            for rng in ('bytes=abc', 'bytes=5-2', 'bytes=0-99,200-299', 'items=0-99'):
+                c, h, b = hget(A + '?key=' + KEY, {'Range': rng})
+                check(c == 200 and b == data1 and 'content-range' not in h, 'App 更新: Range 写得不对(%s), 回完整的 200' % rng, f'{c} {len(b)} 字节')
+
+            # ---- 版本信息或安装包坏了 ----
+            good = open(rel_file, 'rb').read()
+            open(rel_file, 'wb').write(b'{"versionCode": "')
+            c, h, b = hget(L + '?key=' + KEY)
+            check(c == 503 and '读不出来' in b.decode('utf-8', 'replace'), 'App 更新: 版本信息不是有效的 JSON, /app/latest 应答 503',
+                  f'{c} {b.decode("utf-8", "replace")[:40]}')
+            c, h, b = hget(A + '?key=' + KEY)
+            check(c == 503 and '读不出来' in b.decode('utf-8', 'replace'), 'App 更新: 版本信息坏了, /app/apk 应答 503', str(c))
+            badrel = dict(json.loads(good), file='../evcharge-3.apk')
+            open(rel_file, 'w', encoding='utf-8').write(json.dumps(badrel))
+            c, h, b = hget(A + '?key=' + KEY); check(c == 503, 'App 更新: 版本信息里的文件名带着路径, 应答 503', str(c))
+            badrel = dict(json.loads(good), sha256='zz')
+            open(rel_file, 'w', encoding='utf-8').write(json.dumps(badrel))
+            c, h, b = hget(L + '?key=' + KEY); check(c == 503, 'App 更新: 版本信息里的校验值不对, 应答 503', str(c))
+            open(rel_file, 'wb').write(good)
+            os.rename(app_dir + '/evcharge-3.apk', app_dir + '/evcharge-3.apk.away')
+            c, h, b = hget(A + '?key=' + KEY)
+            check(c == 503 and '不在服务器上' in b.decode('utf-8', 'replace'), 'App 更新: 版本信息在, 安装包不在, 应答 503',
+                  f'{c} {b.decode("utf-8", "replace")[:40]}')
+            c, rel = latest(); check(c == 200 and rel and rel.get('versionCode') == 3, 'App 更新: 安装包不在时 /app/latest 照常', str(c))
+            open(app_dir + '/evcharge-3.apk.away', 'r+b').truncate(len(data1) - 1)      # 文件比版本信息里说的短
+            os.rename(app_dir + '/evcharge-3.apk.away', app_dir + '/evcharge-3.apk')
+            c, h, b = hget(A + '?key=' + KEY)
+            check(c == 503 and '对不上' in b.decode('utf-8', 'replace'), 'App 更新: 安装包的大小和版本信息对不上, 应答 503',
+                  f'{c} {b.decode("utf-8", "replace")[:40]}')
+            open(app_dir + '/evcharge-3.apk', 'wb').write(data1)
+            c, h, b = hget(A + '?key=' + KEY, {'Range': 'bytes=100000-'})
+            check(c == 206 and b == data1[100000:], 'App 更新: 恢复之后正常', f'{c} {len(b)} 字节')
+            c, b = http('GET', base + '/ping'); check(c == 200, '这些请求之后服务仍正常', str(c))
+
+            # ---- 发布第二、三版: 只留当前版和上一版; 回退 ----
+            notes_file = app_dir + '/incoming/notes.txt'
+            data2, sha2 = upload('upload-2.apk', 2)
+            open(notes_file, 'w', encoding='utf-8').write('1. 修复了……\n2. 新增……\n')
+            rc, out = release('publish', '--file', 'upload-2.apk', '--version-code', '4', '--version-name', '1.2',
+                              '--size', str(len(data2)), '--sha256', sha2, '--signer', SIGNER, '--notes-file', notes_file)
+            check(rc == 0 and '已发布' in out, '发布工具 publish 第二版(带更新内容)', f'退出码 {rc} {out[:40]}')
+            c, rel = latest()
+            check(c == 200 and rel and rel.get('versionCode') == 4 and rel.get('notes') == '1. 修复了……\n2. 新增……',
+                  'App 更新: 第二版成为当前版本, 带着更新内容', f"{c} {rel.get('notes', '').replace(chr(10), ' | ') if rel else None}")
+            c, h, b = hget(A + '?key=' + KEY); check(c == 200 and b == data2, 'App 更新: /app/apk 给的是第二版', f'{c} {len(b)} 字节')
+            prev = json.load(open(prev_file, encoding='utf-8'))
+            check(prev.get('versionCode') == 3 and os.path.isfile(app_dir + '/evcharge-3.apk'), '发布工具: 第一版存成上一版, 文件留着', '')
+            data3, sha3 = upload('upload-3.apk', 3)
+            rc, out = release('publish', '--file', 'upload-3.apk', '--version-code', '5', '--version-name', '1.3',
+                              '--size', str(len(data3)), '--sha256', sha3, '--signer', SIGNER)
+            check(rc == 0 and 'evcharge-3.apk' in out, '发布工具 publish 第三版, 删掉不再用的第一版', f'退出码 {rc} {out[-40:]}')
+            check(not os.path.exists(app_dir + '/evcharge-3.apk') and sorted(os.listdir(app_dir + '/incoming')) == ['notes.txt'],
+                  '发布工具: 目录里只剩当前版和上一版的安装包', str([n for n in os.listdir(app_dir) if n.endswith('.apk')]))
+            c, rel = latest(); check(c == 200 and rel and rel.get('versionCode') == 5, 'App 更新: 第三版成为当前版本', str(c))
+            rc, out = release('rollback'); check(rc == 0 and '1.2' in out, '发布工具 rollback', f'退出码 {rc} {out[:40]}')
+            c, rel = latest()
+            check(c == 200 and rel and rel.get('versionCode') == 4 and not os.path.exists(prev_file), '发布工具 rollback 之后: 当前是第二版, 没有上一版了', str(c))
+            c, h, b = hget(A + '?key=' + KEY); check(c == 200 and b == data2, 'App 更新: 回退之后 /app/apk 给的是第二版', f'{c} {len(b)} 字节')
+            rc, out = release('rollback'); check(rc == 1 and '不能回退' in out, '发布工具 rollback: 只能回退一次', f'退出码 {rc}')
+
+            # ---- 不合格的发布都被拒绝, 当前发布不变 ----
+            def refused(name, words, args):
+                rc, out = release(*args)
+                check(rc == 1 and all(w in out for w in words) and '已发布' not in out, name, f'退出码 {rc} {out[:40]}')
+
+            d, s = upload('upload-x.apk', 4)
+            base_args = ['publish', '--file', 'upload-x.apk', '--version-name', '9.9', '--size', str(len(d)), '--sha256', s, '--signer', SIGNER]
+            refused('发布工具: 版本号比当前的小, 拒绝', ['不比当前发布'], base_args + ['--version-code', '3'])
+            refused('发布工具: 版本号和当前的一样, 拒绝', ['不比当前发布'], base_args + ['--version-code', '4'])
+            refused('发布工具: 校验值对不上(上传没有传完), 拒绝', ['SHA-256'], base_args + ['--version-code', '6', '--sha256', 'cd' * 32])
+            refused('发布工具: 大小对不上, 拒绝', ['字节'], base_args + ['--version-code', '6', '--size', str(len(d) - 1)])
+            refused('发布工具: incoming 里没有这个文件, 拒绝', ['没有这个文件'], base_args + ['--version-code', '6', '--file', 'nope.apk'])
+            refused('发布工具: 签名证书和当前发布的不一样, 拒绝', ['签名证书'], base_args + ['--version-code', '6', '--signer', 'cd' * 32])
+            refused('发布工具: 文件名带着路径, 拒绝', ['文件名不对'], base_args + ['--version-code', '6', '--file', '../x.apk'])
+            refused('发布工具: 版本名是空的, 拒绝', ['参数不合格'], base_args + ['--version-code', '6', '--version-name', ' '])
+            c, rel = latest()
+            check(c == 200 and rel and rel.get('versionCode') == 4 and os.path.isfile(app_dir + '/incoming/upload-x.apk'),
+                  '这些都没有发布: 当前版本不变, 上传的文件还留在 incoming 里', f"{c} {rel.get('versionCode') if rel else None}")
+            good2 = open(rel_file, 'rb').read()
+            open(rel_file, 'wb').write(b'{"versionCode": "')
+            rc, out = release('publish', *base_args[1:], '--version-code', '6')
+            check(rc == 1 and '读不出来' in out, '发布工具: 当前的版本信息坏了, 不发布', f'退出码 {rc} {out[:40]}')
+            open(rel_file, 'wb').write(good2)
+            rc, out = release('show'); check(rc == 0 and '当前' in out and '1.2' in out and 'incoming 里: notes.txt, upload-x.apk' in out,
+                  '发布工具 show', f'退出码 {rc} {out[:40]}')
+            rc, out = release('clear'); check(rc == 0 and '已删除' in out, '发布工具 clear', f'退出码 {rc} {out[:40]}')
+            c, rel = latest(); check(c == 200 and rel is None, '发布工具 clear 之后: 回到没有发布', str(c))
+            c, h, b = hget(A + '?key=' + KEY); check(c == 404, '发布工具 clear 之后: /app/apk 应答 404', str(c))
+            check(not [n for n in os.listdir(app_dir) if n.endswith('.apk')] and not os.path.exists(prev_file), '发布工具 clear: 版本信息和安装包都删掉了', '')
+
+            # ---- 发布之后重启服务, 发布还在 ----
+            data4, sha4 = upload('upload-4.apk', 5)
+            rc, out = release('publish', '--file', 'upload-4.apk', '--version-code', '10', '--version-name', '2.0',
+                              '--size', str(len(data4)), '--sha256', sha4, '--signer', SIGNER)
+            check(rc == 0, '发布工具 clear 之后再发布', f'退出码 {rc} {out[:40]}')
+            base = restart('App 更新: 服务重启一次')
+            c, rel = latest(); check(c == 200 and rel and rel.get('versionCode') == 10, 'App 更新: 服务重启之后发布还在', str(c))
+            c, h, b = hget(A + '?key=' + KEY, {'Range': 'bytes=-1000'})
+            check(c == 206 and b == data4[-1000:], 'App 更新: 服务重启之后还能下载', f'{c} {len(b)} 字节')
     finally:
         if svc is not None:
             svc.stop()

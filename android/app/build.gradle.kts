@@ -4,6 +4,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// local.properties(不入库, 只对本机有意义)里 evcharge.debugKeystore=<路径> 那一行的路径; 没写时为 null
+val debugKeystorePath: String? = rootProject.file("local.properties").takeIf { it.exists() }
+    ?.readLines(Charsets.UTF_8)?.firstOrNull { it.startsWith("evcharge.debugKeystore=") }
+    ?.substringAfter('=')?.trim()?.ifEmpty { null }
+
 android {
     namespace = "com.jumpwang.evcharge"
     compileSdk = 35
@@ -35,6 +40,15 @@ android {
     androidResources {
         // 校园离线瓦片包是 sqlite 文件, 里面已经是压缩过的图片, 不必再压缩; 不压缩还能让首次复制更快
         noCompress += "mbtiles"
+    }
+    // 签名: Android 只允许用同一个密钥签过的包覆盖安装(App 里的更新功能靠这一点), 所以构建固定用同一份密钥文件。
+    // 调试签名默认用 ~/.android/debug.keystore; 本机可以在 local.properties(不入库)里写
+    // evcharge.debugKeystore=<路径> 指定另一份(比如备份在项目外的那份), 没写就用默认位置。
+    // 写了路径而文件不在时构建会报错, 不会悄悄换一把密钥。取值见文件开头的 debugKeystorePath
+    signingConfigs {
+        getByName("debug") {
+            debugKeystorePath?.let { storeFile = rootProject.file(it) }
+        }
     }
 }
 
