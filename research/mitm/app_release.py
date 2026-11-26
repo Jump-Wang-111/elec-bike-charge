@@ -210,7 +210,8 @@ def show(d):
         print("目录还不存在: %s" % d)
         return
     cur, prev = read_release(os.path.join(d, CUR)), read_release(os.path.join(d, PREV))
-    print("当前发布: " + ("还没有发布过" if not cur else ""))
+    if not cur:
+        print("当前发布: 还没有发布过")
     if cur:
         describe("当前", cur)
     if prev:

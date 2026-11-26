@@ -44,8 +44,8 @@ python3 -m py_compile $FILES || stop "暂存文件语法检查失败"
 rm -rf __pycache__
 echo "暂存文件的散列:"; sha256sum $FILES | sed 's/^/   /'
 grep -q 'FIXES_FILE' "$LIVE" || stop "线上文件里没有 /fix 接口, 说明前三个补丁没打全: 不修改"
-# 自检要用前三个补丁脚本(验证重复执行是幂等的): 它们已经装在 /opt/mitm, 复制一份到暂存目录
-for f in patch_token_store.py patch_token_store_gids.py patch_token_store_fixes.py; do
+# 自检要用前三个补丁脚本(验证重复执行是幂等的)和维护工具 fixes_tool.py: 它们已经装在 /opt/mitm, 复制一份到暂存目录
+for f in patch_token_store.py patch_token_store_gids.py patch_token_store_fixes.py fixes_tool.py; do
   [ -f "/opt/mitm/$f" ] || stop "服务器上缺 /opt/mitm/$f, 自检要用它"
   cp -p "/opt/mitm/$f" "$STG/$f" || stop "复制 $f 失败"
 done
