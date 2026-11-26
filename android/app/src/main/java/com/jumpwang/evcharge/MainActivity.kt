@@ -892,13 +892,14 @@ fun StationCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
         Column(Modifier.padding(14.dp)) {
-            // 标题行：场地名占用按钮之外的全部宽度，名称最多两行。
+            // 标题行：场地名占用按钮之外的全部宽度，名称最多两行，三个按钮贴在卡片最右边。
+            // (原来写的是 weight(1f, fill = false): 名称只占文字那么宽, 按钮紧跟着文字, 名称短时挤在左边。2026-11-26 用户指出后改掉)
             // "空闲 N/M"原来与名称同行，名称只能分到半行宽，两行仅显示约 9 个字，
             // 多个场地名前缀相同时无法区分(2026-11-23 用户截图)，所以空闲概况移到名称下方单独一行。
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     st.station.name,
-                    Modifier.weight(1f, fill = false),
+                    Modifier.weight(1f),
                     fontSize = 16.sp, fontWeight = FontWeight.Bold,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
