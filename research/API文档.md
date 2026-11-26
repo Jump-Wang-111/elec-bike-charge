@@ -84,6 +84,8 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
   OpenStreetMap、百度地图、高德地图、腾讯地图的地点库里都没有这些桩(高德以学校为中心 1 公里内的 20 处充电地点全在校外;
   百度、高德只有校园外的电动汽车充电站; 百度全北京名字带"车充安"的地点只有 2 处, 都不在理工)。车充安官网也没有公开的站点地图。
   `address` 是按这个坐标反查出来的高德格式地址, 坐标错了它跟着错。
+  2026-11-26 把这些坐标原样输进高德核对过: 52 台里只有 3 台离高德上同名的楼不到 100 米, 18 台的坐标落在北京外国语大学里,
+  27 台明显不对(做法和数据见《事故复盘与机制契约.md》第十七节"直接用高德核对平台的坐标")。
   `distance` 字段和 App 的"按距离排序"都是按这个登记坐标算的。详见《事故复盘与机制契约.md》第十七节。
 - 以学校中心 10km 计共 1867 台，全部有坐标。
 - 场地级坐标：`getNearbySite.do`(参数相同) → `data.sites[]`：
@@ -184,4 +186,5 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 - `_sort/osm/campus.osm.json` - 学校周边的 OpenStreetMap 地物(2026-11-25 下载; 没有充电桩, 校园主体里只有 44 个有名字的地物)
 - `_sort/osm_campus.py`、`_sort/osm_piles.py`、`_sort/osm_stats.py` - 列出校内有名字的地物; 每台桩到各建筑的距离; 52 台的平台坐标各落在哪个区域
 - `_sort/pos_map.py` - 把离线瓦片拼成地图, 标出桩的平台坐标和 OpenStreetMap 的建筑轮廓(图片在 `_sort/shots_pos/`)
+- `_sort/amap_piles.py` - 用高德自己的数据核对平台给的桩坐标(平台坐标落在高德的哪里、离高德上同名的楼多远)
 - `mitm/probe_location.sh` - 在服务器上只读查询平台另外几个可能带位置的接口(输出保存在 `_sort/probe_platform.txt`)

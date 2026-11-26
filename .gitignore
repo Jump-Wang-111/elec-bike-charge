@@ -79,6 +79,7 @@ research/chargingBike.json
 research/_sort/shots/
 research/_sort/shots_pos/
 research/_sort/osm/
+research/_sort/amap/
 research/_sort/probe_platform.txt
 research/wx_search.png
 research/mitm/*.png
