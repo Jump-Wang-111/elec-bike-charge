@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""回归: 在模拟器里装的 App 上把原有的几项功能各走一遍(做了"App 内更新"之后, 在最终的包上再跑一遍用)。
+前提: 模拟器已启动, 装着要测的版本(先用 pm path 确认在); 本机的测试用令牌服务(research/_fix/test_server.py)在运行。
+  python -I research/_upd/regress.py prepare   App 的服务器地址指向测试服务; 授予定位权限; 给测试服务写一份位置表(用预置名单);
+                                              重建模拟定位来源; 从全校页加入 3 台桩(首页预置的桩没有编号和坐标, 排不了序)
+  python -I research/_upd/regress.py school    全校页按距离排序, 52 行与独立计算逐行比对
+  python -I research/_upd/regress.py home      首页按距离排序, 与独立计算比对(要在 school 之后跑: 那时首页的桩才排得到屏幕上方)
+  python -I research/_upd/regress.py record    记录位置: 定位、上传, 核对测试服务里有这条记录
+  python -I research/_upd/regress.py misc      查看地图、改名、删除
+  python -I research/_upd/regress.py crashes   崩溃和 ANR 的条数
+  python -I research/_upd/regress.py all       按上面的顺序全部跑一遍(最后是 crashes)
+每一步打印"通过"或"失败"以及原因。退出码: 0 全部通过; 1 有没通过的。
+注意: 测试服务没有平台令牌, 所以首页卡片的状态是"令牌已过期", 这是测试环境造成的。
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import drive                                       # noqa: E402
+
+RELAY = 'http://10.0.2.2:18734/?key=selftest-key-0123456789'
+KEY = 'selftest-key-0123456789'
+LAT, LNG = '39.9568', '116.3138'                   # 排序用的位置(WGS-84), 与以前回归用的一样
+WORK = os.path.join(tempfile.gettempdir(), 'evcharge_test_service')
+bad = []
+
+
+def report(ok, name, detail=''):
+    bad.append(not ok)
+    print(('  通过  ' if ok else '  失败  ') + name, detail, flush=True)
+
+
+def run(*args):
+    """在项目根目录运行一个脚本, 返回 (退出码, 输出)"""
+    r = subprocess.run([sys.executable, '-I'] + list(args), cwd=ROOT, capture_output=True)
+    return r.returncode, (r.stdout + r.stderr).decode('utf-8', 'replace').strip()
+
+
+def foreground():
+    return drive.sh('dumpsys', 'window', '|', 'grep', '"mCurrentFocus"', '|', 'cut', '-c1-120')
+
+
+def close_overlay():
+    """关掉盖在首页上的一层(右上角的关闭按钮); 已经在首页时什么都不做"""
+    drive.tapdesc('关闭')
+    time.sleep(1.2)
+
+
+def row_nodes():
+    """首页卡片: [(名称, y, 查看位置按钮, 更多按钮)]"""
+    ns = drive.nodes()
+    out = []
+    for t, d, x, y in ns:
+        if d or not t:
+            continue
+        btn = [n for n in ns if n[1] == '查看位置' and abs(n[3] - y) < 40]
+        more = [n for n in ns if n[1] == '更多' and abs(n[3] - y) < 40]
+        if btn and more:
+            out.append((t, y, btn[0], more[0]))
+    return out
+
+
+def prepare():
+    print('== 准备')
+    rc, out = run('research/_fix/prefs.py', 'set-relay', RELAY)
+    report(rc == 0, 'App 的服务器地址指向测试服务', '' if rc == 0 else out[-160:])
+    # 定位权限: 刚装上的 App 没有这个权限, 一排序系统就弹询问, 脚本会一直等。这里直接授予(权限询问本身的测试见以前的记录)
+    drive.sh('pm', 'grant', drive.PKG, 'android.permission.ACCESS_COARSE_LOCATION')
+    drive.sh('pm', 'grant', drive.PKG, 'android.permission.ACCESS_FINE_LOCATION')
+    print('  信息  已授予定位权限(pm grant)')
+    piles = json.load(open(os.path.join(ROOT, 'android', 'app', 'src', 'main', 'assets', 'school_piles.json'), encoding='utf-8'))
+    table = {'fetchedAt': int(time.time() * 1000), 'center': '116.316,39.960', 'radiusMeters': 1500, 'count': len(piles),
+             'devices': {p['gid']: {'lat': p['lat'], 'lng': p['lng'], 'address': p['address'], 'name': p['name']} for p in piles}}
+    os.makedirs(WORK, exist_ok=True)
+    open(os.path.join(WORK, 'devices.json'), 'w', encoding='utf-8').write(json.dumps(table, ensure_ascii=False, separators=(',', ':')))
+    report(True, '测试服务的位置表', '%d 台' % len(piles))
+    rc, out = run('research/_sort/mock.py', 'setup')
+    report(rc == 0, '重建模拟定位来源', out.replace('\n', ' | '))
+    drive.stop()
+    drive.launch(6)
+    report('com.jumpwang.evcharge' in foreground(), 'App 在前台', drive.version())
+    report(drive.tap('全校充电桩'), '打开全校页')
+    time.sleep(3.0)
+    added = []
+    # 逐行试: 加进去之后这一行会变成"已在主列表里", 所以每一轮都找还没加过的行
+    for y in [n[3] for n in drive.nodes() if n[1] == '展开']:
+        if len(added) >= 3:
+            break
+        ns = drive.nodes()
+        btn = [n for n in ns if n[1] == '展开' and abs(n[3] - y) < 20]
+        if not btn:
+            continue
+        name = [n[0] for n in ns if n[0] and abs(n[3] - y) < 40 and n[0] != '—']
+        drive.sh('input', 'tap', str(btn[0][2]), str(y))
+        time.sleep(1.2)
+        if drive.tap('加入我的桩'):
+            added.append(name[0] if name else '?')
+            time.sleep(1.0)
+        col = [n for n in drive.nodes() if n[1] == '收起']
+        if col:
+            drive.sh('input', 'tap', str(col[0][2]), str(col[0][3]))
+            time.sleep(1.0)
+    report(len(added) == 3, '从全校页加入 3 台桩', '、'.join(added) or '一台也没加进去')
+    close_overlay()
+    report('com.jumpwang.evcharge' in foreground(), '关掉全校页, 回到首页')
+    return added
+
+
+def expected():
+    """独立计算: {名称: 距离文字}; 以及按次序的 [(名次, 距离文字, 名称)]"""
+    path = os.path.join(tempfile.gettempdir(), 'evcharge_expect_fix.txt')
+    rc, out = run('research/_fix/expect_fix.py', LAT, LNG)
+    open(path, 'w', encoding='utf-8').write(out + '\n')
+    rows = [l.split('\t') for l in out.splitlines() if l.strip()]
+    return path, {r[2]: r[1] for r in rows}, rows
+
+
+def school():
+    print('== 全校页按距离排序')
+    drive.launch(3)
+    report(drive.tap('全校充电桩'), '打开全校页')
+    time.sleep(3.0)
+    rc, out = run('research/_sort/school.py', 'sort', LAT, LNG)
+    report(rc == 0, '排序操作', out.splitlines()[-1][:120] if out else '')
+    exp_path, _, rows = expected()
+    report(len(rows) == 52, '独立计算', '%d 行' % len(rows))
+    rc, out = run('research/_fix/collect_fix.py')
+    got_path = os.path.join(tempfile.gettempdir(), 'evcharge_collect_fix.txt')
+    open(got_path, 'w', encoding='utf-8').write(out + '\n')
+    rc, out = run('research/_fix/cmp_sort.py', exp_path, got_path)
+    report(rc == 0, 'App 里的 52 行与独立计算逐行比对', out.replace('\n', ' | ')[-160:])
+    close_overlay()
+
+
+def home():
+    print('== 首页按距离排序')
+    drive.launch(3)
+    rc, out = run('research/_sort/home.py', 'default')
+    time.sleep(1.0)
+    rc, out = run('research/_sort/home.py', 'sort', LAT, LNG)
+    report(rc == 0, '排序操作')
+    time.sleep(1.0)
+    rc, out = run('research/_sort/home.py', 'rows')
+    _, dist, rows = expected()
+    got = []
+    for l in out.splitlines():
+        parts = re.split(r'\s{2,}', l.strip(), maxsplit=1)
+        if len(parts) == 2 and parts[0] != '-':
+            got.append((parts[1], parts[0]))
+    want = [(r[2], r[1]) for r in rows if r[2] in dict(got)]
+    report(len(got) >= 2 and got == want, '首页有坐标的卡片按距离排在前面的部分', 'App: %s; 独立计算: %s' % (got, want))
+    no_info = [l.strip() for l in out.splitlines() if '还没有这台桩的信息' in l]
+    if not no_info:
+        # 这些桩排在最后; 有坐标的卡片多时一屏装不下, 往下滚一屏再读
+        drive.sh('input', 'swipe', '540', '1900', '540', '700', '500')
+        time.sleep(1.5)
+        no_info = [t for t in drive.texts() if '还没有这台桩的信息' in t]
+    report(len(no_info) >= 1, '没有信息的桩排在后面并写明原因', '%d 台' % len(no_info))
+
+
+def record():
+    print('== 记录位置')
+    drive.launch(3)
+    rows = row_nodes()
+    if not rows:
+        report(False, '首页上有带坐标的卡片')
+        return
+    name, y, _, more = rows[0]
+    drive.sh('input', 'tap', str(more[2]), str(more[3]))
+    time.sleep(1.2)
+    report(drive.tap('记录这台桩的位置'), '卡片菜单里的"记录这台桩的位置"', name)
+    time.sleep(2.0)
+    ts = drive.texts()
+    report(all(k in ' '.join(ts) for k in ('现场记录位置', '名字（选填）', '开始定位', '上传的内容和规则')), '记录页面的说明都在')
+    rc, out = run('research/_fix/locate.py', '开始定位', '5')
+    ts = drive.texts()
+    line = [t for t in ts if t.startswith('这次的位置')]
+    report(rc == 0 and line and '精度约 5 米' in line[0], '定位', line[0] if line else out[-160:])
+    before = json.loads(urllib.request.urlopen('http://127.0.0.1:18734/fixes?key=' + KEY, timeout=5).read().decode('utf-8'))['fixes']
+    report(drive.tap('上传：把这里记为这台桩的位置'), '点上传')
+    ts = drive.wait(lambda ts: any('已上传' in t or '没有成功' in t for t in ts), 20)
+    after = json.loads(urllib.request.urlopen('http://127.0.0.1:18734/fixes?key=' + KEY, timeout=5).read().decode('utf-8'))['fixes']
+    ok = [t for t in ts if '已上传' in t]
+    report(bool(ok), '上传之后的提示', ok[0] if ok else (ts[:3] or '15 秒内没有出现结果'))
+    report(len(after) == len(before) + 1, '测试服务里多了一条记录', '%d -> %d 台' % (len(before), len(after)))
+    close_overlay()
+
+
+def misc():
+    print('== 查看地图、改名、删除')
+    drive.launch(3)
+    rows = row_nodes()
+    if not rows:
+        report(False, '首页上有带坐标的卡片')
+        return
+    name, y, btn, _ = rows[0]
+    drive.sh('input', 'tap', str(btn[2]), str(btn[3]))
+    time.sleep(3.5)
+    ts = drive.texts()
+    report(any('图钉：平台登记的位置' in t for t in ts) and any('位置来自' in t or '平台登记的' in t for t in ts) and any(t == '用地图App打开' for t in ts),
+           '查看位置打开地图', [t for t in ts if '位置来自' in t or '图钉' in t][:2])
+    close_overlay()
+    rc, out = run('research/_sort/home_rename.py', name, 'append:x')
+    report(rc == 0 and name + 'x' in drive.texts(), '改名', out.replace('\n', ' ')[-100:])
+    rc, out = run('research/_sort/home_del.py', name + 'x')
+    ts = drive.texts()
+    report(rc == 0 and name + 'x' not in ts, '删除', out.replace('\n', ' ')[-100:])
+
+
+def crashes():
+    print('== 崩溃')
+    crash = drive.sh('logcat', '-b', 'crash', '-d', '-v', 'brief')
+    n = sum('com.jumpwang.evcharge' in l for l in crash.splitlines())
+    anr = sum('ANR in com.jumpwang.evcharge' in l for l in drive.sh('logcat', '-d', '-v', 'brief', '-t', '30000').splitlines())
+    report(n == 0 and anr == 0, '崩溃和 ANR', '崩溃 %d 条, ANR %d 条' % (n, anr))
+
+
+STEPS = {'prepare': prepare, 'school': school, 'home': home, 'record': record, 'misc': misc, 'crashes': crashes}
+
+
+def main():
+    sys.stdout.reconfigure(encoding='utf-8')
+    names = list(STEPS) if sys.argv[1:] == ['all'] else sys.argv[1:]
+    if not names or any(n not in STEPS for n in names):
+        print(__doc__)
+        return 1
+    for n in names:
+        STEPS[n]()
+    print('\n结果: %s' % ('全部通过' if not any(bad) else '有 %d 项没通过' % sum(bad)))
+    return 1 if any(bad) else 0
+
+
+sys.exit(main())

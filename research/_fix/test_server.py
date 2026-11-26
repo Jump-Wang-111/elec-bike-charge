@@ -27,8 +27,13 @@ def main():
     os.makedirs(WORK, exist_ok=True)
     if '--fresh' in sys.argv:
         for f in os.listdir(WORK):
-            if f != 'run.py':
-                os.remove(os.path.join(WORK, f))
+            p = os.path.join(WORK, f)
+            if f == 'run.py':
+                continue
+            if os.path.isdir(p):       # 比如 app/(测试用的安装包发布)
+                shutil.rmtree(p, ignore_errors=True)
+            else:
+                os.remove(p)
         print('已清掉之前的记录')
     src = os.path.join(MITM, '_server_token_store.py')
     if not os.path.exists(src):
