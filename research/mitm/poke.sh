@@ -1,8 +1,10 @@
 #!/bin/bash
-# 让充电小程序重新走一遍 显示 -> wx.login -> userAuthorization.do (响应由 mitmproxy 捕获)。
+# 让充电小程序重新走一遍 显示 -> wx.login -> userAuthorization.do (响应由 mitmproxy 捕获)。由 renew.py 调用。
 # 每次先关掉其他窗口, 再从主窗口全局搜索的"最近使用的小程序"重新打开。
 # 条目位置每次在截图里定位(面板布局不固定), 见 find_mp_icon.py。
 # Xvfb 上没有窗口管理器: 焦点靠鼠标点击取得, 输入走 XTEST(不带 --window)。
+# 这个脚本只负责"点开小程序"并报告自己有没有做成(退出码和 RESULT= 那一行);
+# 结果的判定、重试、读小程序的日志、通知都在 renew.py 里。
 set -u
 export DISPLAY=:99
 shot() { import -window root "$1"; }
@@ -32,9 +34,6 @@ done | sort -u | tr '\n' ',')
 if [ -n "$OTHERS" ]; then echo "RESULT=blocking_window [$OTHERS]"; exit 3; fi
 eval "$(xdotool getwindowgeometry --shell "$MAIN")"
 
-LOG=$(find /home/wxuser/.xwechat -path '*wx4585*/miniprogramLog/log1' | head -1)
-before=$(wc -l < "$LOG")
-
 # 2. 聊天列表视图 -> 点击搜索框取得焦点 -> 输入关键词 (坐标相对主窗口左上角)
 xdotool mousemove $((X + 32)) $((Y + 118)) click 1; sleep 1.5
 xdotool mousemove $((X + 169)) $((Y + 60)) click 1; sleep 1.5
@@ -63,8 +62,4 @@ sleep 14
 shot /tmp/wx_poke.png
 
 echo "windows: [$(wins)]"
-echo "--- 小程序日志(新增) ---"
-tail -n +$((before+1)) "$LOG" | grep -aE 'wx.login|request' | tail -5
-echo "--- mitmproxy(本次) ---"
-journalctl -u evcharge-mitm --since '-35 sec' --no-pager | cut -c72-260 | grep -E 'captured|NOT|userAuthorization|fail' | tail -5
 echo DONE

@@ -11,7 +11,7 @@ for i in $(seq 1 240); do      # 最多等 20 分钟
 done
 sleep 3
 echo "== 续期记录"
-journalctl -u evcharge-renew --since "-25 min" --no-pager -o short-iso | grep -E 'RESULT=|skip:' | sed 's/ evcharge-renew.sh\[[0-9]*\]:/ :/' | tail -n 8
+journalctl -u evcharge-renew --since "-25 min" --no-pager -o short-iso | grep -E 'RESULT=' | sed -E 's/ (evcharge-renew\.sh|python3)\[[0-9]*\]:/ :/' | tail -n 8
 echo "== 代理程序的推送日志"
 journalctl -u evcharge-mitm --since "-25 min" --no-pager -o short-iso | grep -E '\[capture |token captured' | sed 's/ mitmdump\[[0-9]*\]:/ :/' | tail -n 8
 echo "== last_token.json(令牌打码)"
@@ -22,7 +22,8 @@ print('   ', {k: (v[:4] + '…' if isinstance(v, str) and k in ('openId', 'autho
 print('    距换令牌 %d 秒' % (time.time() - d['ts'] / 1000))
 PY
 echo "== 令牌服务里存的是不是文件里的这个令牌"
-KEY=$(sed -n 's/^KEY = "\(.*\)".*/\1/p' /opt/mitm/push_token.py)
+KEY=$(sed -n 's/^ACCESS_KEY = "\([0-9a-f]*\)".*/\1/p' /opt/evcharge/token_store.py)     # 运行时读, 不写死
+[ -n "$KEY" ] || { echo "读不到令牌服务的密钥(/opt/evcharge/token_store.py 里没有 ACCESS_KEY)"; exit 1; }
 python3 - "$KEY" <<'PY'
 import json, sys, urllib.request
 o = json.load(urllib.request.urlopen('http://127.0.0.1:8734/token?key=' + sys.argv[1], timeout=5))

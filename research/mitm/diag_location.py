@@ -3,14 +3,18 @@
 注意: 平台的 latitudeAndLongitude 参数实际是 "经度,纬度"(2026-11-23 对照实验确认), 与参数名相反。
 输出不含令牌。"""
 import json
+import sys
 import time
 import urllib.parse
 import urllib.request
 from collections import Counter
 
+sys.path.insert(0, '/opt/mitm')
+import platform_addr
+
 d = json.load(open('/opt/mitm/data/last_token.json'))
 OID, TOK = d['openId'], d['authorization']
-API = 'https://mini.99cda.com/cda-mini-program/'
+API = platform_addr.api_base()
 print(f"token captured {(time.time() * 1000 - d['ts']) / 1000:.0f}s ago")
 
 

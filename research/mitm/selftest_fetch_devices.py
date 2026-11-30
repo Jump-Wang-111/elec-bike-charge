@@ -8,11 +8,15 @@
   4. 被换掉后新令牌一直拿不到: 重试两次后整体失败, 旧表原样保留
   5. 一开始令牌就不可用: 不发请求, 直接 skip
   6. 其他错误码(400): 不重试, 整体失败, 旧表原样保留
+  7. 读不到平台的接口地址(配置文件不在): 不发请求, 直接 skip
 用法: python -I mitm/selftest_fetch_devices.py [被测脚本]      默认测同目录下的 fetch_devices.py
+被测脚本从 platform_addr.py 读平台的接口地址, 那个文件要与被测脚本在同一个目录里(或在自检脚本旁边)。
+平台的接口地址写进一个临时的配置文件, 指向这里的模拟接口。
 """
 import http.server
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,6 +26,9 @@ import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, 'fetch_devices.py')
+ADDR = os.path.join(os.path.dirname(SCRIPT), 'platform_addr.py')     # 被测脚本读配置用的那一个
+if not os.path.exists(ADDR):
+    ADDR = os.path.join(HERE, 'platform_addr.py')
 PY = sys.executable
 TOTAL, PAGE = 1867, 500
 OLD_TABLE = b'{"old": true}'
@@ -93,9 +100,9 @@ class Platform:
         return H
 
 
-def run(state, probe='00'):
-    """在临时目录里跑一次被测脚本(接口地址、令牌文件、输出文件都换成临时的)。
-    返回 (退出码, 输出, 请求列表, 输出文件内容)"""
+def run(state, probe='00', conf=True):
+    """在临时目录里跑一次被测脚本(令牌文件、输出文件、配置文件都换成临时的)。
+    conf=False 时不给配置文件(被测脚本应当 skip)。返回 (退出码, 输出, 请求列表, 输出文件内容)"""
     d = tempfile.mkdtemp().replace('\\', '/')
     state.token_file = d + '/last_token.json'
     write_token(state.token_file, A, probe)
@@ -103,9 +110,7 @@ def run(state, probe='00'):
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), state.handler())
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     src = open(SCRIPT, encoding='utf-8').read()
-    reps = {'API = "https://mini.99cda.com/cda-mini-program/getNearDevice.do"':
-            'API = "http://127.0.0.1:%d/"' % srv.server_address[1],
-            'TOKEN_FILE = "/opt/mitm/data/last_token.json"': 'TOKEN_FILE = "%s/last_token.json"' % d,
+    reps = {'TOKEN_FILE = "/opt/mitm/data/last_token.json"': 'TOKEN_FILE = "%s/last_token.json"' % d,
             'OUT = "/opt/mitm/data/devices.json"': 'OUT = "%s/devices.json"' % d}
     for a, b in reps.items():
         if src.count(a) != 1:
@@ -113,15 +118,16 @@ def run(state, probe='00'):
             sys.exit(2)
         src = src.replace(a, b)
     open(d + '/run.py', 'w', encoding='utf-8').write(src)
-    r = subprocess.run([PY, '-I', d + '/run.py'], capture_output=True)
+    shutil.copyfile(ADDR, d + '/platform_addr.py')
+    open(d + '/platform.json', 'w', encoding='utf-8').write('{"api_base": "http://127.0.0.1:%d/"}' % srv.server_address[1])
+    env = dict(os.environ, EV_PLATFORM_CONF=d + ('/platform.json' if conf else '/no_such_config.json'))
+    r = subprocess.run([PY, '-I', d + '/run.py'], capture_output=True, env=env)
     srv.shutdown()
     srv.server_close()
     out = r.stdout.decode('utf-8', 'replace') + r.stderr.decode('utf-8', 'replace')
     with open(d + '/devices.json', 'rb') as f:
         table = f.read()
-    for f in os.listdir(d):
-        os.remove(d + '/' + f)
-    os.rmdir(d)
+    shutil.rmtree(d, ignore_errors=True)
     return r.returncode, out, list(state.requests), table
 
 
@@ -174,6 +180,11 @@ def main():
     s = Platform(); s.code_for[500] = '400'; rc, out, reqs, table = run(s)
     check(rc == 1 and reqs == [(0, A), (500, A)] and 'code=400' in out, '6 其他错误码: 不重试', 'rc=%d %s' % (rc, last(out)))
     check(table == OLD_TABLE, '6 旧表原样保留', '')
+
+    # 7
+    s = Platform(); rc, out, reqs, table = run(s, conf=False)
+    check(rc == 1 and out.lstrip().startswith('skip:') and reqs == [], '7 读不到平台地址: skip', 'rc=%d %s' % (rc, last(out)))
+    check(table == OLD_TABLE, '7 旧表原样保留', '')
 
     print('FAILED_CASES', bad)
     sys.exit(1 if bad else 0)

@@ -1,4 +1,5 @@
 #!/bin/bash
+# 【历史记录, 不能再运行】这个脚本在 2026-11-23 执行过一次, 留作当时的操作记录。它依赖的 evcharge-renew.sh 已在 2026-11-30 被 renew.py 取代(见 deploy_renew_controller.sh), 现在运行会在核对阶段失败。
 # 把 Xvfb 和微信从手动启动切换为 systemd 托管, 启用登录恢复定时器, 然后发起一次快捷登录。
 # 会重启微信一次: 微信停在登录界面, 需要在手机上确认登录(由 evcharge-wechat-keepalive 发起请求)。
 set -u

@@ -44,5 +44,5 @@ echo "== 5. 文件"
 sha256sum /usr/local/sbin/evcharge-iptables.sh /etc/systemd/system/evcharge-mitm.service /opt/mitm/evcharge-mitm.service
 ls -la --time-style=long-iso /usr/local/sbin/evcharge-iptables.sh /etc/systemd/system/evcharge-mitm.service
 echo "== 6. 最近的续期结果"
-journalctl -u evcharge-renew --no-pager -o short-iso | grep 'RESULT=' | tail -n 3 | sed 's/ evcharge-renew.sh\[[0-9]*\]:/ :/'
+journalctl -u evcharge-renew --no-pager -o short-iso | grep 'RESULT=' | tail -n 3 | sed -E 's/ (evcharge-renew\.sh|python3)\[[0-9]*\]:/ :/'
 for u in evcharge-mitm evcharge-redirect token_store evcharge-wechat evcharge-renew.timer evcharge-devices.timer; do printf '   %s=%s' "$u" "$(systemctl is-active "$u")"; done; echo

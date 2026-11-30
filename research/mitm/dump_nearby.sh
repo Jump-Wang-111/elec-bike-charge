@@ -5,13 +5,15 @@
 # 接口参数 latitudeAndLongitude 实际是"经度,纬度"(与参数名相反), 处理时间与返回条数成正比。
 set -u
 cat > /tmp/evcharge_dump_nearby.py <<'PYEOF'
-import json, time, urllib.parse, urllib.request
+import json, sys, time, urllib.parse, urllib.request
+sys.path.insert(0, '/opt/mitm')
+import platform_addr
 CENTER, RADIUS = '116.316,39.960', 1500      # 学校中心(经度,纬度), 半径 1500 米
 tok = json.load(open('/opt/mitm/data/last_token.json'))
 body = urllib.parse.urlencode({
     'openId': tok['openId'], 'operatorId': '100664', 'timestamp': str(int(time.time() * 1000)),
     'latitudeAndLongitude': CENTER, 'distance': str(RADIUS), 'offSet': '0', 'pageSize': '500'}).encode()
-req = urllib.request.Request('https://mini.99cda.com/cda-mini-program/getNearDevice.do', data=body, headers={
+req = urllib.request.Request(platform_addr.api_base() + 'getNearDevice.do', data=body, headers={
     'authorization': tok['authorization'], 'Content-Type': 'application/x-www-form-urlencoded'})
 t0 = time.time()
 r = json.loads(urllib.request.urlopen(req, timeout=120).read().decode('utf-8', 'replace'))

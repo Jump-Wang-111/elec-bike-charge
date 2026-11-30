@@ -50,12 +50,8 @@ research/ttl_experiment.py
 # 令牌服务的原始文件, 含密钥
 research/mitm/_server_token_store.py
 research/mitm/_vps_hostkey.txt
-# 含密钥。开源之前要改成从不入库的文件里读
-research/mitm/push_token.py
-research/mitm/deploy_gids.sh
-research/mitm/deploy_devices.sh
-research/mitm/verify_capture.py
-research/mitm/run_poke_test.sh
+# (push_token.py、verify_capture.py、deploy_devices.sh、deploy_gids.sh 曾经因为写死了密钥而不入库;
+#  2026-11-30 起改成运行时从服务器上的 /opt/evcharge/token_store.py 读, 文件里不再有密钥, 所以入库)
 # 发通知邮件用的邮箱账号和密码(服务器上是 /opt/evcharge/notify.json, 仅 root 可读)
 research/mitm/_notify_secret.json
 # 第一版的部署包(已弃用), 里面有密钥和密码

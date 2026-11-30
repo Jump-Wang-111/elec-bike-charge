@@ -47,9 +47,7 @@ FORBIDDEN_FILES = [
     'research/hdy_cookies.txt', 'research/cj.txt', 'research/token_ttl_log.txt', 'research/pusher.log', 'research/pusher.lock',
     'research/verify_core.py', 'research/inject_renew.py', 'research/mprog_log.py',
     'research/hunt_token3.py', 'research/hunt_token4.py', 'research/token_tool.py', 'research/ttl_experiment.py',
-    'research/mitm/_server_token_store.py', 'research/mitm/_vps_hostkey.txt', 'research/mitm/push_token.py',
-    'research/mitm/deploy_gids.sh', 'research/mitm/deploy_devices.sh', 'research/mitm/verify_capture.py',
-    'research/mitm/run_poke_test.sh', 'research/mitm/_notify_secret.json',
+    'research/mitm/_server_token_store.py', 'research/mitm/_vps_hostkey.txt', 'research/mitm/_notify_secret.json',
     '朋友配置二维码.png',                      # 图片里是含密钥的服务器地址
 ]
 

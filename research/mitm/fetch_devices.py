@@ -13,6 +13,7 @@
 重试两次仍拿不到可用令牌, 或遇到其他错误, 整体失败并保留旧表。
 
 以 mitm 用户运行: 它的出站流量不在本机重定向规则之内, 直连平台。
+平台的接口地址从 /opt/evcharge/platform.json 读(见 platform_addr.py), 每次运行时现读。
 """
 import json
 import os
@@ -21,7 +22,9 @@ import time
 import urllib.parse
 import urllib.request
 
-API = "https://mini.99cda.com/cda-mini-program/getNearDevice.do"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # python -I 不会自动加上脚本所在的目录
+import platform_addr  # noqa: E402
+
 CENTER = "116.313,39.949"        # 北京理工大学中关村校区 (经度,纬度)
 RADIUS = "10000"                 # 米
 PAGE = 500                       # 每页条数
@@ -41,14 +44,14 @@ def load_token():
     return tok
 
 
-def fetch_page(tok, off):
+def fetch_page(tok, off, api):
     """请求一页。返回 (code, msg, deviceList 或 None)。网络异常直接抛出。"""
     body = urllib.parse.urlencode({
         "openId": tok["openId"], "operatorId": "100664",
         "timestamp": str(int(time.time() * 1000)),
         "latitudeAndLongitude": CENTER, "distance": RADIUS,
         "offSet": str(off), "pageSize": str(PAGE)}).encode()
-    req = urllib.request.Request(API, data=body, headers={
+    req = urllib.request.Request(api, data=body, headers={
         "authorization": tok["authorization"],
         "Content-Type": "application/x-www-form-urlencoded"})
     r = json.loads(urllib.request.urlopen(req, timeout=90).read().decode("utf-8", "replace"))
@@ -57,6 +60,11 @@ def fetch_page(tok, off):
 
 
 def main():
+    try:
+        api = platform_addr.api_base() + "getNearDevice.do"
+    except RuntimeError as e:
+        print(f"skip: {e}")
+        sys.exit(1)
     try:
         load_token()
     except Exception as e:
@@ -79,7 +87,7 @@ def main():
                 code, msg = "TOKEN", f"读不到可用的令牌 ({err})"
             else:
                 try:
-                    code, msg, lst = fetch_page(tok, off)
+                    code, msg, lst = fetch_page(tok, off, api)
                 except Exception as e:
                     print(f"page offSet={off}: 请求失败 {e!r}")
                     sys.exit(1)

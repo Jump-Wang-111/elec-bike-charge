@@ -127,6 +127,8 @@ research/
   API文档.md             充电平台接口的逆向文档
   maptiles/              生成离线地图瓦片包的脚本
   mitm/                  服务器端的脚本（令牌服务及其补丁、令牌续期、部署脚本、发布 App 新版本的 publish_apk.py）
+    renew.py             续期：定时器每 20 分钟触发一次，每一次都让小程序换令牌；连续 3 次失败发邮件通知（机制见契约文档第二十二节）
+    platform.json        平台的接口地址（服务器上在 /opt/evcharge/，所有脚本运行时读它；平台换域名时续期脚本会自动更新）
   tools/                 check_no_secrets.py（提交前检查密钥）、make_setup_qr.py（生成给朋友配置用的二维码）
   _sort/、_emu/、_fix/   模拟器测试用的脚本
   _upd/                  测试 App 内更新用的工具（构建两个只差版本号的包、断线代理、操作模拟器）

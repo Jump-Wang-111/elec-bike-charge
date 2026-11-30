@@ -4,7 +4,10 @@
 
 ## 基础信息
 
-- API基地址: `https://mini.99cda.com/cda-mini-program/`
+- API基地址: 小程序 58 号版本(2026-11-28)起是 `https://cdamini.99cda.com/cda-mini-program/`；此前是 `https://mini.99cda.com/cda-mini-program/`
+  - 两个域名背后是同一套接口、同一套令牌(2026-11-30 实测: 在新域名换到的令牌经旧域名查询返回 `code=00`)。旧域名什么时候停掉不知道
+  - 地址会变。服务器端把它写在 `/opt/evcharge/platform.json` 一处，所有脚本运行时读它；续期截不到令牌时会自动读最新小程序包里的地址并更新它(见契约文档第二十二节)
+  - 小程序包里的位置: `globalData.serverUrl`，形如 `serverUrl:"https://…/cda-mini-program/"`，整个包里只出现一次
 - 运营商: 车充安（北京充电安科技）99cda.com，客服 400-679-7099
 - 本校运营商ID: `100664`（车充安自营平台）
 - 二维码格式: `http://wx.99cda.com/cda-wx/wb.do?w=gh_9221e49e6f4a&q=<16位设备号>`

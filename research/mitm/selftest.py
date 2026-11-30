@@ -1,15 +1,12 @@
-"""本地回归测试(不连服务器):
-  1. find_mp_icon.py 在各种界面截图上的定位结果
-  2. evcharge-renew.sh 里对结果的判定逻辑
-截图样本为 2026-11-23 服务器虚拟屏的真实截图(主窗口位于 181,67)。用法: python -I mitm/selftest.py
+"""本地回归测试(不连服务器): find_mp_icon.py 在各种界面截图上的定位结果。
+截图样本为 2026-11-23 服务器虚拟屏的真实截图(主窗口位于 181,67)。用法: 在 research 目录下 python -I mitm/selftest.py
+(截图路径相对于本文件的上一级目录; 复制到别处运行会找不到图片)
+续期结果的判定逻辑不在这里测: evcharge-renew.sh 已于 2026-11-30 被 renew.py 取代, 见 selftest_renew.py、selftest_push.py。
 """
-import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
-import time
 
 from PIL import Image
 
@@ -36,17 +33,6 @@ def run_locator(png):
                           capture_output=True).stdout.decode().strip()
 
 
-def run_classifier(state):
-    src = open(os.path.join(HERE, 'evcharge-renew.sh'), encoding='utf-8').read()
-    body = src.split("<<'EOF'")[1].split('EOF')[0].replace('/opt/mitm/data/last_token.json', '__P__')
-    p = os.path.join(tempfile.mkdtemp(), 'last_token.json').replace('\\', '/')
-    json.dump(state, open(p, 'w', encoding='utf-8'), ensure_ascii=False)
-    now = int(time.time())
-    r = subprocess.run([PY, '-I', '-X', 'utf8', '-c', body.replace('__P__', p), str(now), 'wechat_not_logged_in'],
-                       capture_output=True)
-    return r.stdout.decode('utf-8', 'replace').strip() or 'STDERR ' + r.stderr.decode('utf-8', 'replace')[-200:]
-
-
 def main():
     bad = 0
 
@@ -56,7 +42,6 @@ def main():
         print(('PASS' if ok else 'FAIL'), name.ljust(26), '->', out)
 
     print('== 定位 find_mp_icon.py ==')
-    now = int(time.time())
     for name, png, should_hit in [
             ('搜索面板聚焦+有条目', 'mitm/wx_poke_search.png', True),
             ('搜索面板聚焦+有条目(另一次)', 'mitm/wx_p1.png', True),
@@ -68,27 +53,6 @@ def main():
             ('登录后初始界面', 'mitm/wx_p0.png', False)]:
         out = run_locator(png)
         check((not out.startswith('NOT_FOUND')) == should_hit, name, out)
-
-    print('== 结果判定 evcharge-renew.sh ==')
-    for name, state, want in [
-            ('戳后拿到可用令牌', dict(ts=(now + 1) * 1000, probe_code='00', probe_msg='ok'), 'renewed_ok'),
-            ('戳后拿到不可用令牌', dict(ts=(now + 1) * 1000, probe_code='400', probe_msg='用户不存在或已注销'), 'captured_not_usable'),
-            ('戳了但没触发换令牌(日志带原因码)', dict(ts=(now - 300) * 1000, probe_code='00', probe_msg='ok'), 'exchange_not_triggered poke=wechat_not_logged_in')]:
-        out = run_classifier(dict(openId='oABCDEFGHijklmnop', authorization='x', **state))
-        check(want in out, name, out)
-
-    print('== 续期脚本退出码 (evcharge-renew.sh 最后一行) ==')
-    bash = shutil.which('bash')
-    if bash:
-        last = open(os.path.join(HERE, 'evcharge-renew.sh'), encoding='utf-8').read().strip().splitlines()[-1]
-        for res, want in [('RESULT=renewed_ok openId=oABCDEFG...', 0),
-                          ('RESULT=captured_not_usable code=400 msg=x', 1),
-                          ('RESULT=exchange_not_triggered', 1),
-                          ('RESULT=no_capture_file', 1)]:
-            rc = subprocess.run([bash, '-c', 'RES=$1; ' + last, '_', res], capture_output=True).returncode
-            check(rc == want, f'exit {want} <- {res[:34]}', f'exit {rc}')
-    else:
-        print('SKIP 未找到 bash')
 
     print('FAILED_CASES', bad)
     sys.exit(1 if bad else 0)

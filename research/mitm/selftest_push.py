@@ -1,8 +1,8 @@
-"""push_token.py、capture.py(推送部分)、evcharge-renew.sh 的本地回归。
+"""push_token.py、capture.py(推送部分)、renew.py(接上真实的 push_token)的本地回归。
 
 用一个模拟的令牌服务(本机随机端口上的一个小 HTTP 服务)测, 不连真实的令牌服务, 也不连平台。
 只能在 Linux 上运行(push_token.py 用了文件锁), 在服务器上、部署之前运行:
-    python3 selftest_push.py [push_token.py、capture.py、evcharge-renew.sh 所在的目录]
+    python3 selftest_push.py [这些脚本所在的目录: push_token.py、platform_addr.py、capture.py、renew.py]
 """
 import http.server
 import json
@@ -18,6 +18,7 @@ import types
 HERE = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 import push_token  # noqa: E402
+import platform_addr  # noqa: E402     # capture.py 会 import 它
 
 KEY = "selftest-key-0123456789"
 TMP = tempfile.mkdtemp(prefix="evcharge_selftest_push_")
@@ -126,12 +127,13 @@ def use_store(base):
             "import push_token\n"
             "push_token.STATE = %r\npush_token.LOCK = %r\npush_token.BASE = %r\npush_token.KEY = %r\n"
             "a = sys.argv[1:]\n"
-            "if a and a[0] == '--hold':\n"        # 拿着锁睡一会儿, 用来测另一个进程会等
+            "if a and a[0] == '--hold':\n"        # 拿着锁睡一会儿, 用来测另一个进程会等; 打印拿到锁、释放锁的时刻
             "    import fcntl\n"
             "    fd = open(push_token.LOCK, 'r+')\n"
             "    fcntl.flock(fd, fcntl.LOCK_EX)\n"
-            "    print('locked', flush=True)\n"
+            "    print('locked %%r' %% time.time(), flush=True)\n"
             "    time.sleep(float(a[1]))\n"
+            "    print('released %%r' %% time.time(), flush=True)\n"
             "    sys.exit(0)\n"
             "if a and a[0] == '--record':\n"      # 模拟 capture.py 记录一个新令牌
             "    tok = 'tok-' + a[2]\n"
@@ -270,12 +272,15 @@ ok(not os.path.exists(push_token.STATE + ".tmp"), "没有留下临时文件")
 reset()
 push_token.record_token("oid", "tok-D", "00", "查询成功")
 holder = subprocess.Popen([sys.executable, CLI, "--hold", "2"], stdout=subprocess.PIPE, text=True)
-holder.stdout.readline()                    # 等它拿到锁
-t0 = time.time()
+t_lock = float(holder.stdout.readline().split()[1])       # 等它拿到锁
 r = push_token.attempt(); messages.append(r.message)
-waited = time.time() - t0
+t_done = time.time()                                      # attempt() 返回的时刻
+t_rel = float(holder.stdout.read().split()[1])            # 它释放锁的时刻
 holder.wait()
-ok(r.ok and waited > 1.0, "别的进程拿着锁时会等它释放 (等了 %.1f 秒)" % waited)
+# 证明"等过"的办法是比时刻: 推送返回的时刻不早于锁被释放的时刻。(早先的写法量本进程等了多久, 要求超过 1 秒;
+# 持有者只持锁 2 秒, 本进程只要晚 1 秒多才开始, 量出来就不够, 2026-11-30 本机卡顿时这样失败过一次)
+ok(r.ok and t_rel - t_lock >= 1.5 and t_done >= t_rel - 0.05,
+   "别的进程拿着锁时会等它释放 (它持锁 %.1f 秒; 推送在它释放之后 %.2f 秒返回)" % (t_rel - t_lock, t_done - t_rel))
 
 reset()
 push_token.record_token("oid", "tok-E", "00", "查询成功")
@@ -308,6 +313,43 @@ else:
     print("    (不是 root, 跳过\"所有者保持不变\"这一项)")
 
 ok(all(KEY not in m for m in messages), "所有说明文字里都没有密钥")
+
+# ---------- 读密钥、读记录、把重新验证的结果写回记录 ----------
+reset()
+kf = os.path.join(TMP, "token_store_copy.py")
+open(kf, "w").write('ACCESS_KEY = "abc123def456"\n')
+ok(push_token.read_key(kf) == "abc123def456", "read_key: 从令牌服务的源文件里读出 ACCESS_KEY")
+open(kf, "w").write('X = 1\n')
+ok(push_token.read_key(kf) == "", "read_key: 文件里没有 ACCESS_KEY 那一行时返回空串")
+ok(push_token.read_key(os.path.join(TMP, "nope.py")) == "", "read_key: 文件不存在时返回空串, 不抛异常")
+
+reset()
+saved_key = push_token.KEY
+push_token.KEY = ""
+push_token.record_token("oid", "tok-Z", "00", "ok")
+before = len(requests())
+try:
+    push_token.push("oid", "tok-Z")
+    raised = ""
+except push_token.PushError as e:
+    raised = str(e)
+ok("读不到令牌服务的密钥" in raised and len(requests()) == before, "KEY 是空的: push 报出原因, 一个请求都不发")
+push_token.KEY = saved_key
+
+reset()
+ok(push_token.peek_state() is None, "peek_state: 没有记录文件时返回 None")
+push_token.record_token("oid", "tok-N", "ERR", "timeout")
+st = push_token.peek_state()
+ok(st["authorization"] == "tok-N" and st["probe_code"] == "ERR", "peek_state: 返回记录的内容")
+ok(push_token.set_probe_result("oid", "tok-OTHER", "00", "ok") is False and state()["probe_code"] == "ERR",
+   "set_probe_result: 令牌对不上时不写")
+ok(push_token.set_probe_result("oid", "tok-N", "00", "ok") is True, "set_probe_result: 令牌对得上时写入")
+st = state()
+ok(st["probe_code"] == "00" and st["pushed"] is False and "push_error" not in st, "重新验成之后: 记录变成可用、待推送")
+push_token.record_token("oid", "tok-M", "ERR", "timeout")
+push_token.set_probe_result("oid", "tok-M", "400", "用户不存在或已注销")
+st = state()
+ok(st["probe_code"] == "400" and st["pushed"] is False and "不可用" in st["push_error"], "重新验之后还是不能用: 写明原因")
 
 # ---------- capture.py 的推送线程 ----------
 for name in ("mitmproxy", "mitmproxy.ctx", "mitmproxy.http"):
@@ -407,94 +449,118 @@ ok(wait_until(lambda: any("推送时出错" in m for m in said), 3), "推送时�
 ok(wait_until(lambda: state().get("pushed") is True, 5), "出过异常之后线程继续工作, 令牌最终推送成功")
 push_token.attempt = real_attempt
 
-# ---------- evcharge-renew.sh ----------
-RENEW = os.path.join(HERE, "evcharge-renew.sh")
+# ---------- 截到了、但验证的时候出了错(probe_code 是 ERR)的令牌 ----------
+reset(); said.clear()
+capture.probe = lambda openid, token: ("00", "查询成功")
+push_token.record_token("oid", "tok-RV", "ERR", "timeout")
+capture._wake.set()
+ok(wait_until(lambda: state().get("pushed") is True, 3), "没验成的令牌(ERR): 推送线程重新验证, 验成了就推送")
+ok(Store.held["authorization"] == "tok-RV", "令牌服务里是重新验成的那个令牌")
+ok(any("没验成的令牌现在验成了" in m for m in said), "日志里写明是重新验成的")
+
+reset(); said.clear()
+capture.probe = lambda openid, token: ("ERR", "timeout")
+push_token.record_token("oid", "tok-RV2", "ERR", "timeout")
+capture._wake.set()
+ok(wait_until(lambda: any("还没有验成" in m for m in said), 3), "没验成的令牌(ERR): 还是验不成时记下原因, 按 RETRY_SEC 继续重验")
+ok(state()["pushed"] is False and Store.held is None, "验不成时不推送")
+capture.probe = lambda openid, token: ("00", "查询成功")
+
+# ---------- renew.py 接上真实的 push_token(点开小程序、连通性检查、自动检查地址、通知都是假的) ----------
+import contextlib  # noqa: E402
+import io  # noqa: E402
+import renew  # noqa: E402
+
 POKE_OK = os.path.join(TMP, "poke_ok.sh")            # 模拟一次成功的换令牌
 POKE_BAD = os.path.join(TMP, "poke_bad.sh")          # 模拟换到的令牌不可用
 POKE_NOOP = os.path.join(TMP, "poke_noop.sh")        # 模拟没触发换令牌
 POKE_FAIL = os.path.join(TMP, "poke_fail.sh")
-open(POKE_OK, "w").write("#!/bin/bash\necho fake poke\n%s %s --record usable $RANDOM\n" % (sys.executable, CLI))
-open(POKE_BAD, "w").write("#!/bin/bash\n%s %s --record unusable $RANDOM\n" % (sys.executable, CLI))
+open(POKE_OK, "w").write("#!/bin/bash\n%s %s --record usable $(date +%%s%%N)\n" % (sys.executable, CLI))
+open(POKE_BAD, "w").write("#!/bin/bash\n%s %s --record unusable $(date +%%s%%N)\n" % (sys.executable, CLI))
 open(POKE_NOOP, "w").write("#!/bin/bash\necho fake poke\n")
-open(POKE_FAIL, "w").write("#!/bin/bash\necho RESULT=fake_failure\nexit 2\n")
+open(POKE_FAIL, "w").write("#!/bin/bash\necho 'RESULT=wechat_not_logged_in'\nexit 4\n")
 
 
-def renew(poke, state_file=None, min_interval=1200):
-    env = dict(os.environ, EV_STATE=state_file or os.path.join(TMP, "renew_state.json"),
-               EV_POKE=poke, EV_PUSH="%s %s" % (sys.executable, CLI), EV_MIN_INTERVAL=str(min_interval))
-    p = subprocess.run(["bash", RENEW], env=env, capture_output=True, text=True, timeout=60)
-    return p.returncode, p.stdout + p.stderr
+class Renew(renew.Ops):
+    RENEW_STATE = os.path.join(TMP, "renew_state.json")
+    MP_LOG_GLOB = os.path.join(TMP, "no-such-log*")
+    mails = []
+
+    def read_token(self):                 # 读测试用的那份记录(和 push_token 用同一个文件、同一把锁), 不碰服务器上的真实记录
+        return push_token.peek_state()
+
+    def sleep(self, sec):
+        pass
+
+    def poke(self):
+        r = subprocess.run(self.POKE, capture_output=True, text=True, timeout=60)
+        return r.returncode, (r.stdout + r.stderr).strip()
+
+    def addr_check(self):
+        return {"configured": "x", "package": "x", "version": 0, "changed": False}
+
+    def netcheck(self):
+        return {"internet": "ok", "platform": "ok", "detail": []}
+
+    def mitm_log(self, since):
+        return []
+
+    def notify(self, subject, body):
+        Renew.mails.append((subject, body))
+
+
+def renew_run(poke):
+    Renew.POKE = ["bash", poke]
+    Renew.mails = []
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = renew.run(Renew())
+    return rc, buf.getvalue()
 
 
 try:
-    os.remove(os.path.join(TMP, "renew_state.json"))
+    os.remove(Renew.RENEW_STATE)
 except FileNotFoundError:
     pass
-reset()
-rc, out = renew(POKE_NOOP)
-ok(rc == 1 and "RESULT=no_capture_file" in out, "续期脚本: 没有记录文件 → no_capture_file, 退出码 1")
+
+reset(); use_store(BASE)
+rc, out = renew_run(POKE_NOOP)
+ok(rc == 1 and out.count("结果: real") == 3 and "RESULT=failed not_captured" in out, "renew.py: 没有记录文件、没截到 → 三次都是真故障, 退出码 1")
+ok(len(Renew.mails) == 1 and "连续 3 次换令牌失败" in Renew.mails[0][0], "renew.py: 发了一封通知")
 
 reset()
 push_token.record_token("oid", "tok-R", "00", "查询成功")
-push_token.attempt()
-rc, out = renew(POKE_FAIL, push_token.STATE)
-ok(rc == 0 and out.startswith("skip:"), "续期脚本: 令牌还新且已推送 → skip, 不去拉起小程序")
+push_token.attempt()                                              # 刚换的、已推送
+rc, out = renew_run(POKE_OK)
+ok(rc == 0 and "RESULT=renewed_ok" in out and [m[0] for m in Renew.mails] == ["充电桩令牌：已恢复"],
+   "renew.py: 令牌还新、已推送: 照样换(每一次运行都换), renewed_ok; 之前通知过, 这次发\"已恢复\"")
+ok(state()["pushed"] is True and state()["authorization"] != "tok-R", "文件里是这次换到的令牌, 已推送")
+
+rc, out = renew_run(POKE_OK)
+ok(rc == 0 and "RESULT=renewed_ok" in out and not Renew.mails, "renew.py: 紧接着再运行一次: 又换一次; 没有通知过的故障, 不发\"已恢复\"")
 
 reset()
-push_token.record_token("oid", "tok-R", "00", "查询成功")       # 可用, 但没有推送成功
-rc, out = renew(POKE_FAIL, push_token.STATE)
-ok(rc == 0 and "NOT in token store; pushing" in out and "RESULT=pushed_ok" in out, "续期脚本: 令牌还新但没推送成功 → 自己推一次, pushed_ok")
-ok(state()["pushed"] is True, "续期脚本推完之后: 文件里 pushed 是 true")
+push_token.record_token("oid", "tok-R", "400", "x")             # 还新, 但不可用
+rc, out = renew_run(POKE_OK)
+ok(rc == 0 and "RESULT=renewed_ok" in out and state()["authorization"] != "tok-R", "renew.py: 令牌还新但不可用: 去换, 换到了可用的")
+
+reset()
+rc, out = renew_run(POKE_FAIL)
+ok(rc == 1 and out.count("结果: real wechat_not_logged_in") == 3 and "微信没有登录" in Renew.mails[0][1],
+   "renew.py: 没有记录文件、点开小程序失败(微信没登录) → 三次都是真故障, 通知里带每一次的原因")
+
+reset()
+rc, out = renew_run(POKE_BAD)
+ok(rc == 1 and "结果: real token_not_usable" in out and "code=400" in out, "renew.py: 换到的令牌不可用 → token_not_usable")
+
+rc, out = renew_run(POKE_OK)
+ok(rc == 0 and "RESULT=renewed_ok" in out and [m[0] for m in Renew.mails] == ["充电桩令牌：已恢复"],
+   "renew.py: 换到可用令牌且已推送 → renewed_ok, 退出码 0; 之前通知过, 这次发\"已恢复\"")
 
 reset(); use_store(DOWN)
-push_token.record_token("oid", "tok-R", "00", "查询成功")
-rc, out = renew(POKE_FAIL, push_token.STATE)
-ok(rc == 1 and "RESULT=push_failed" in out and "连不上" in out, "续期脚本: 推不上去 → push_failed, 退出码 1, 输出里有原因")
-use_store(BASE)
-
-reset()
-push_token.record_token("oid", "tok-R", "400", "x")
-rc, out = renew(POKE_FAIL, push_token.STATE)
-ok(rc == 0 and out.startswith("skip:"), "续期脚本: 令牌还新但不可用 → 和以前一样 skip")
-
-try:
-    os.remove(os.path.join(TMP, "renew_state.json"))
-except FileNotFoundError:
-    pass
-rc, out = renew(POKE_NOOP)
-ok(rc == 1 and "RESULT=no_capture_file" in out, "续期脚本: 需要换令牌但 poke 什么都没做 → no_capture_file")
-
-reset()
-push_token.record_token("oid", "tok-OLD", "00", "查询成功")
-push_token.attempt()
-old = state()
-old["ts"] = int((time.time() - 1500) * 1000)                  # 25 分钟前换的
-json.dump(old, open(push_token.STATE, "w"))
-rc, out = renew(POKE_NOOP, push_token.STATE)
-ok(rc == 1 and "RESULT=exchange_not_triggered" in out, "续期脚本: 令牌旧了但没触发换令牌 → exchange_not_triggered")
-
-rc, out = renew(POKE_BAD, push_token.STATE)
-ok(rc == 1 and "RESULT=captured_not_usable" in out and "code=400" in out, "续期脚本: 换到的令牌不可用 → captured_not_usable")
-
-rc, out = renew(POKE_FAIL, push_token.STATE)
-ok(rc == 0 and out.startswith("skip:"), "续期脚本: 换到不可用的令牌之后, 间隔没满之前也是 skip(原有行为)")
-old = state()
-old["ts"] = int((time.time() - 1500) * 1000)                  # 把间隔当作已经满了
-json.dump(old, open(push_token.STATE, "w"))
-
-rc, out = renew(POKE_OK, push_token.STATE)
-ok(rc == 0 and "RESULT=renewed_ok openId=oid..." in out, "续期脚本: 换到可用令牌且已推送 → renewed_ok, 退出码 0")
-rc, out = renew(POKE_FAIL, push_token.STATE)
-ok(rc == 0 and out.startswith("skip:"), "续期脚本: 换过之后的 5 分钟触发 → skip")
-
-reset(); use_store(DOWN)
-push_token.record_token("oid", "tok-OLD", "00", "查询成功")
-old = state()
-old["ts"] = int((time.time() - 1500) * 1000)
-json.dump(old, open(push_token.STATE, "w"))
-rc, out = renew(POKE_OK, push_token.STATE)
-ok(rc == 1 and "RESULT=push_failed" in out and "连不上" in out, "续期脚本: 换到了可用令牌但令牌服务不可用 → push_failed, 退出码 1")
-ok(state()["pushed"] is False and state()["authorization"] != "tok-OLD", "这时文件里是新令牌, 待推送")
+rc, out = renew_run(POKE_OK)
+ok(rc == 1 and "RESULT=failed push_failed" in out and "连不上" in out, "renew.py: 换到了可用令牌但令牌服务不可用 → push_failed, 退出码 1")
+ok(state()["pushed"] is False and state()["authorization"].startswith("tok-"), "这时文件里是新令牌, 待推送")
 use_store(BASE)
 
 srv.shutdown()

@@ -35,7 +35,9 @@ def api_base(path=None):
     if not isinstance(u, str):
         raise RuntimeError("%s 里没有 api_base" % p)
     s = urlsplit(u)
-    if (s.scheme != "https" or not s.hostname or s.query or s.fragment or not s.path.endswith("/")
+    # 必须是 https。唯一的例外是本机回环地址上的 http: 只给自检里的模拟平台用
+    scheme_ok = s.scheme == "https" or (s.scheme == "http" and s.hostname in ("127.0.0.1", "localhost", "::1"))
+    if (not scheme_ok or not s.hostname or s.query or s.fragment or not s.path.endswith("/")
             or any(ch in u for ch in " \t\r\n")):
         raise RuntimeError("%s 里的 api_base 不是 https://主机/路径/ 的形式: %r" % (p, u))
     return u

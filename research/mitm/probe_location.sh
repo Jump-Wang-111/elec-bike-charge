@@ -5,8 +5,10 @@
 # 以 mitm 用户运行: 它的出站流量不经过本机重定向规则, 直连平台。令牌取自 /opt/mitm/data/last_token.json, 每次请求前重读一次。
 set -u
 cat > /tmp/evcharge_probe_location.py <<'PYEOF'
-import json, time, urllib.parse, urllib.request
-BASE = 'https://mini.99cda.com/cda-mini-program/'
+import json, sys, time, urllib.parse, urllib.request
+sys.path.insert(0, '/opt/mitm')
+import platform_addr
+BASE = platform_addr.api_base()
 CENTER, RADIUS = '116.316,39.960', 1500          # 学校中心(经度,纬度), 半径 1500 米
 BOX = (39.952, 39.968, 116.305, 116.325)         # 校园范围 (南, 北, 西, 东)
 SCHOOL = ['FFFF000102076140', 'FFFF000102078981', 'FFFF000102079077', 'FFFF000102116752', 'FFFF000102116008',

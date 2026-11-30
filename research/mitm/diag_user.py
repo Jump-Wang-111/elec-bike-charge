@@ -2,13 +2,17 @@
 """诊断小号在平台的状态: 依次调用登录相关的几个接口, 每步之后查一次充电桩。
 令牌取自代理最近一次捕获(/opt/mitm/data/last_token.json)。手机号打码输出。"""
 import json
+import sys
 import time
 import urllib.parse
 import urllib.request
 
+sys.path.insert(0, '/opt/mitm')
+import platform_addr
+
 d = json.load(open('/opt/mitm/data/last_token.json'))
 OID, TOK = d['openId'], d['authorization']
-API = 'https://mini.99cda.com/cda-mini-program/'
+API = platform_addr.api_base()
 DEV = '0400000000013703'       # App 在用的充电桩(运营商 100664)
 GID = 'FFFF000102078890'
 OP = '100664'

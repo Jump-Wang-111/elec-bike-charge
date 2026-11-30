@@ -6,7 +6,7 @@
 # 用法: research/mitm/vps.py sh research/mitm/race_test.sh           只判断当前是否在安全时间窗口内, 不执行任何操作
 #       research/mitm/vps.py sh research/mitm/race_test.sh --run    执行
 set -u
-[ -x /usr/local/sbin/evcharge-renew.sh ] || { echo "找不到 /usr/local/sbin/evcharge-renew.sh"; exit 1; }
+[ -f /opt/mitm/renew.py ] || { echo "找不到 /opt/mitm/renew.py"; exit 1; }
 
 last_start() {   # 续期服务上一次被触发是多久之前(秒)
   local t
@@ -14,14 +14,14 @@ last_start() {   # 续期服务上一次被触发是多久之前(秒)
       | grep -F "Starting evcharge token renewal" | tail -1 | cut -d' ' -f1 | cut -d. -f1)
   [ -n "$t" ] && echo $(( $(date +%s) - t ))
 }
-# 续期定时器每 5 分钟触发一次。两次触发之间 40~170 秒处是安全窗口: 上一次运行肯定已经结束,
-# 离下一次触发至少还有 130 秒, 足够完成一次强制换令牌, 不会撞上定时器触发的界面操作
+# 续期定时器每 20 分钟触发一次。上一次触发之后 40~170 秒处是安全窗口: 上一次运行肯定已经结束(一次运行约 30 秒),
+# 离下一次触发还有 17 分钟以上, 足够完成一次强制换令牌, 不会撞上定时器触发的界面操作
 in_window() { [ "$1" -ge 40 ] && [ "$1" -le 170 ]; }
-for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+for i in $(seq 1 42); do      # 最多等 21 分钟(跨过一次定时触发)
   A=$(last_start)
   [ -n "$A" ] || { echo "读不到续期服务的触发记录, 放弃"; exit 1; }
   in_window "$A" && break
-  if [ "$A" -lt 40 ]; then W=$((41 - A)); elif [ "$A" -le 300 ]; then W=$((305 - A)); else W=10; fi
+  if [ "$A" -lt 40 ]; then W=$((41 - A)); else W=30; fi
   echo "距上次触发 ${A}s, 不在安全窗口(40~170s)内, 等 ${W}s"
   sleep "$W"
 done
@@ -36,19 +36,23 @@ echo "开始: $T0 UTC。之前的表取于 $(python3 -c "import json,time; print
 systemctl start --no-block evcharge-devices.service
 echo "已启动拉取。12 秒后强制换令牌"
 sleep 12
-EV_MIN_INTERVAL=0 /usr/local/sbin/evcharge-renew.sh > /tmp/evcharge_renew_out.txt 2>&1 &
+T1=$(date -u '+%Y-%m-%d %H:%M:%S')
+systemctl start --no-block evcharge-renew.service        # 续期控制器每一次运行都换令牌; 输出在 journal 里
 for i in $(seq 1 90); do
   sleep 2
   st=$(systemctl is-active evcharge-devices.service)
   [ "$st" != activating ] && [ "$st" != active ] && break
 done
-wait
-echo "拉取结束, 服务状态: $(systemctl is-active evcharge-devices.service)"
+for i in $(seq 1 90); do
+  st=$(systemctl is-active evcharge-renew.service)
+  [ "$st" != activating ] && [ "$st" != active ] && break
+  sleep 2
+done
+echo "拉取结束, 服务状态: $(systemctl is-active evcharge-devices.service); 强制换令牌的服务状态: $(systemctl is-active evcharge-renew.service)"
 echo "--- 拉取日志"
 journalctl -u evcharge-devices --since "$T0" --no-pager -o short-iso | grep -v "systemd\[1\]" | cut -c12-230
 echo "--- 强制换令牌的结果"
-tail -2 /tmp/evcharge_renew_out.txt
-rm -f /tmp/evcharge_renew_out.txt
+journalctl -u evcharge-renew --since "$T1" --no-pager -o cat | grep -E '^  结果:|^RESULT='
 echo "--- 令牌服务是否收到推送"
 journalctl -u token_store --since "$T0" --no-pager -o short-iso | grep "update" | tail -3 | cut -c12-120
 echo "--- 之后的表"
