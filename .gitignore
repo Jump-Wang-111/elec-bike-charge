@@ -56,6 +56,8 @@ research/mitm/deploy_gids.sh
 research/mitm/deploy_devices.sh
 research/mitm/verify_capture.py
 research/mitm/run_poke_test.sh
+# 发通知邮件用的邮箱账号和密码(服务器上是 /opt/evcharge/notify.json, 仅 root 可读)
+research/mitm/_notify_secret.json
 # 第一版的部署包(已弃用), 里面有密钥和密码
 server-deploy/
 # 早期在电脑上启动各组件的脚本(已弃用)

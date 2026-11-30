@@ -1,0 +1,4 @@
+{
+  "api_base": "https://cdamini.99cda.com/cda-mini-program/",
+  "note": "充电平台小程序的接口地址。2026-11-28 平台从 https://mini.99cda.com/cda-mini-program/ 换成了现在这个。所有访问平台的地方都用它, 见 platform_addr.py"
+}

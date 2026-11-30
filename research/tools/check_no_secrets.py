@@ -24,6 +24,7 @@ SECRET_SOURCES = [
     ('research/deploy_server.py', 'assign'),
     ('research/mitm/_server_token_store.py', 'assign'),
     ('research/server_deploy_info.txt', 'key'),
+    ('research/mitm/_notify_secret.json', 'json'),      # json: 取 "password": "..." 里的值
 ]
 # 这些名字的赋值算是秘密。地址、用户名、端口、主机密钥指纹不算
 SECRET_NAMES = re.compile(r'^(?:[A-Z_]*(?:PWD|PASSWORD|PASS|KEY|TOKEN|SECRET))\s*=\s*["\']([^"\']*)["\']', re.M)
@@ -48,7 +49,7 @@ FORBIDDEN_FILES = [
     'research/hunt_token3.py', 'research/hunt_token4.py', 'research/token_tool.py', 'research/ttl_experiment.py',
     'research/mitm/_server_token_store.py', 'research/mitm/_vps_hostkey.txt', 'research/mitm/push_token.py',
     'research/mitm/deploy_gids.sh', 'research/mitm/deploy_devices.sh', 'research/mitm/verify_capture.py',
-    'research/mitm/run_poke_test.sh',
+    'research/mitm/run_poke_test.sh', 'research/mitm/_notify_secret.json',
     '朋友配置二维码.png',                      # 图片里是含密钥的服务器地址
 ]
 
@@ -72,6 +73,9 @@ def collect_secrets():
         used += 1
         if how == 'assign':
             for m in SECRET_NAMES.finditer(text):
+                found.add(m.group(1))
+        elif how == 'json':
+            for m in re.finditer(r'"password"\s*:\s*"([^"]+)"', text):
                 found.add(m.group(1))
         else:
             for line in text.splitlines():

@@ -1,13 +1,21 @@
 #!/bin/bash
 # 把本机发往充电平台 443 的连接重定向到 mitmproxy(8080), 并禁止 mitm 用户的程序去连 8080 端口。
-# 只匹配平台域名的 IP; 排除 mitm 用户自己的出站, 否则 mitmproxy 的上游连接会被重定向回自己形成回环。
+# 平台的主机名从配置文件 /opt/evcharge/platform.json 里读(见 platform_addr.py), 每次装规则时现读、重新解析,
+# 只装这一个主机名当前解析到的地址。平台换域名(2026-11-28 出过一次, 见契约文档第二十二节)之后, 改配置文件、
+# 重新运行本脚本就行, 不用重启代理。
+# 只匹配平台的地址; 排除 mitm 用户自己的出站, 否则 mitmproxy 的上游连接会被重定向回自己形成回环。
 PORT=8080
-# 清掉本脚本上次添加的规则(平台IP可能变化), 再按当前解析结果添加
+# 先读主机名并解析。读不到或解析不出地址就停: 这时旧规则原样留着, 不会被清掉
+HOST=$(python3 /opt/mitm/platform_addr.py host) || { echo "STOP: $HOST"; exit 1; }
+IPS=$(getent ahosts "$HOST" | awk '{print $1}' | sort -u)
+[ -n "$IPS" ] || { echo "STOP: 解析不出 $HOST 的地址, 规则没有改动"; exit 1; }
+echo "平台: $HOST -> $(echo $IPS | tr '\n' ' ')"
+# 清掉本脚本上次添加的规则(平台地址可能变化), 再按当前解析结果添加
 iptables -t nat -S OUTPUT | grep -- '--comment evcharge-mitm' | sed 's/^-A /-t nat -D /' \
   | while read -r rule; do iptables $rule; done
 iptables -S OUTPUT | grep -- '--comment evcharge-mitm' | sed 's/^-A /-D /' \
   | while read -r rule; do iptables $rule; done
-for IP in $(getent ahosts mini.99cda.com | awk '{print $1}' | sort -u); do
+for IP in $IPS; do
     iptables -t nat -I OUTPUT 1 -d "$IP" -p tcp --dport 443 -m owner ! --uid-owner mitm \
         -m comment --comment evcharge-mitm -j REDIRECT --to-ports $PORT
 done
