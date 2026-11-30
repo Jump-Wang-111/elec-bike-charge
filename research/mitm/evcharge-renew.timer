@@ -1,9 +1,9 @@
 [Unit]
-Description=run evcharge-renew every 5 minutes
+Description=run evcharge-renew every 20 minutes
 
 [Timer]
 OnBootSec=3min
-OnUnitActiveSec=5min
+OnUnitActiveSec=20min
 AccuracySec=15s
 
 [Install]
