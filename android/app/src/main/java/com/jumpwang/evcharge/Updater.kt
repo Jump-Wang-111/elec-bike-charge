@@ -161,7 +161,7 @@ object Updater {
         check(context, baseUrl, manual = false)
     }
 
-    /** 向令牌服务查一次有没有新版本。不重试; 查不成时把原因记下来 */
+    /** 向服务器查一次有没有新版本。网络不好时 Api 按规则重试(最多 45 秒); 还不行时把原因记下来 */
     fun check(context: Context, baseUrl: String, manual: Boolean) {
         if (baseUrl.isEmpty()) return
         val prev = _check.value

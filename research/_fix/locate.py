@@ -13,6 +13,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))     # research/_fix -> 项目根目录
 UI = [sys.executable, '-I', os.path.join(ROOT, 'research', '_sort', 'ui.py')]
 MOCK = [sys.executable, '-I', os.path.join(ROOT, 'research', '_sort', 'mock.py')]
+ADB = [r'C:\Users\<用户名>\AppData\Local\Android\Sdk\platform-tools\adb.exe']
 
 
 def run(cmd, *a):
@@ -24,15 +25,28 @@ def texts():
     return run(UI, 'texts')
 
 
+def button_at(want):
+    """文字是 want 的那个控件的中心坐标 (x, y); 屏幕上没有时返回 None"""
+    for line in run(UI, 'dump').splitlines():
+        m = re.match(r'\(\s*(\d+),\s*(\d+)\)\s+text=\'(.*)\'\s*$', line)
+        if m and m.group(3) == want:
+            return int(m.group(1)), int(m.group(2))
+    return None
+
+
 def main():
     button, acc = sys.argv[1], sys.argv[2]
     lat = sys.argv[3] if len(sys.argv) > 3 else '39.95582'
     lng = sys.argv[4] if len(sys.argv) > 4 else '116.31309'
-    if button not in texts():
+    pos = button_at(button)
+    if pos is None:
         print('屏幕上没有"%s"这个按钮' % button)
         return 1
     t0 = time.time()
-    subprocess.Popen(UI + ['taptext', button], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # 先读一次屏幕拿到按钮的位置, 点下去, 然后才循环读屏幕。不能一边点一边读: "点"自己也要先读屏幕,
+    # 两个读屏幕的命令同时跑会互相干扰(uiautomator dump 写的是同一个文件), 等读到时"正在定位"那几秒已经过去了
+    # (2026-11-30 实测: 模拟器重启之后变快, 这个干扰就暴露出来, 连续两次都没读到"正在定位")
+    run(ADB, 'shell', 'input', 'tap', str(pos[0]), str(pos[1]))
     seen = None
     while time.time() - t0 < 25:                 # 可能先要经过系统的权限询问
         if '正在定位' in texts():

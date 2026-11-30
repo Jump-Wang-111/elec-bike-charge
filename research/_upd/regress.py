@@ -12,7 +12,10 @@
   python -I research/_upd/regress.py crashes   崩溃和 ANR 的条数
   python -I research/_upd/regress.py all       按上面的顺序全部跑一遍(最后是 crashes)
 每一步打印"通过"或"失败"以及原因。退出码: 0 全部通过; 1 有没通过的。
-注意: 测试服务没有平台令牌, 所以首页卡片的状态是"令牌已过期", 这是测试环境造成的。
+注意: 从 1.3.0 起测试服务带着一个模拟的充电桩平台(research/_fix/mock_platform.py), 首页卡片的状态是模拟的数据;
+之前(测试服务没有平台令牌)卡片的状态是"令牌已过期", 那是当时的测试环境造成的。
+模拟器连续运行几个小时之后冷启动会变得很慢(2026-11-30 实测: 同一个包 11 秒, 重启模拟器之后 1.6 秒), 所以这里一律等条件、不睡固定的秒数;
+跑之前最好把模拟器重启一次。
 """
 import json
 import os
@@ -32,6 +35,7 @@ RELAY = 'http://10.0.2.2:18734/?key=selftest-key-0123456789'
 KEY = 'selftest-key-0123456789'
 LAT, LNG = '39.9568', '116.3138'                   # 排序用的位置(WGS-84), 与以前回归用的一样
 WORK = os.path.join(tempfile.gettempdir(), 'evcharge_test_service')
+NO_INFO = re.compile('还没有这台桩的信息|平台没有登记这台桩的位置')     # 首页卡片上"这台桩没有坐标"的两种写法
 bad = []
 
 
@@ -48,6 +52,20 @@ def run(*args):
 
 def foreground():
     return drive.sh('dumpsys', 'window', '|', 'grep', '"mCurrentFocus"', '|', 'cut', '-c1-120')
+
+
+APP_WINDOW = drive.PKG + '/' + drive.PKG + '.MainActivity'
+
+
+def relaunch(timeout=40):
+    """启动(或调回)App, 等到它的主窗口真正获得焦点(启动画面那个窗口不算)。返回是否等到"""
+    drive.launch(1)
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if APP_WINDOW in foreground():
+            return True
+        time.sleep(0.5)
+    return False
 
 
 def close_overlay():
@@ -72,6 +90,14 @@ def row_nodes():
 
 def prepare():
     print('== 准备')
+    # 刚装上的 App 还没有设置文件: 先启动一次, 等它建出来(2026-11-30 卸载重装之后直接跑, set-relay 读不到文件, 地址没设上)
+    if 'evcharge.xml' not in drive.sh('run-as', drive.PKG, 'ls', 'shared_prefs/'):
+        drive.launch(1)
+        for _ in range(60):
+            if 'evcharge.xml' in drive.sh('run-as', drive.PKG, 'ls', 'shared_prefs/'):
+                break
+            time.sleep(0.5)
+        drive.stop()
     rc, out = run('research/_fix/prefs.py', 'set-relay', RELAY)
     report(rc == 0, 'App 的服务器地址指向测试服务', '' if rc == 0 else out[-160:])
     # 定位权限: 刚装上的 App 没有这个权限, 一排序系统就弹询问, 脚本会一直等。这里直接授予(权限询问本身的测试见以前的记录)
@@ -87,9 +113,12 @@ def prepare():
     rc, out = run('research/_sort/mock.py', 'setup')
     report(rc == 0, '重建模拟定位来源', out.replace('\n', ' | '))
     drive.stop()
-    drive.launch(6)
-    report('com.jumpwang.evcharge' in foreground(), 'App 在前台', drive.version())
-    report(drive.tap('全校充电桩'), '打开全校页')
+    t0 = time.time()
+    ok = relaunch()
+    report(ok, 'App 在前台', '%.1f 秒 %s' % (time.time() - t0, drive.version()))
+    ok = ok and drive.wait_text('全校充电桩', 30)
+    report(ok, '首页显示出来')
+    report(ok and drive.tap('全校充电桩'), '打开全校页')
     time.sleep(3.0)
     added = []
     # 逐行试: 加进去之后这一行会变成"已在主列表里", 所以每一轮都找还没加过的行
@@ -127,7 +156,7 @@ def expected():
 
 def school():
     print('== 全校页按距离排序')
-    drive.launch(3)
+    relaunch()
     report(drive.tap('全校充电桩'), '打开全校页')
     time.sleep(3.0)
     rc, out = run('research/_sort/school.py', 'sort', LAT, LNG)
@@ -144,7 +173,7 @@ def school():
 
 def home():
     print('== 首页按距离排序')
-    drive.launch(3)
+    relaunch()
     rc, out = run('research/_sort/home.py', 'default')
     time.sleep(1.0)
     rc, out = run('research/_sort/home.py', 'sort', LAT, LNG)
@@ -159,20 +188,29 @@ def home():
             got.append((parts[1], parts[0]))
     want = [(r[2], r[1]) for r in rows if r[2] in dict(got)]
     report(len(got) >= 2 and got == want, '首页有坐标的卡片按距离排在前面的部分', 'App: %s; 独立计算: %s' % (got, want))
-    no_info = [l.strip() for l in out.splitlines() if '还没有这台桩的信息' in l]
-    if not no_info:
-        # 这些桩排在最后; 有坐标的卡片多时一屏装不下, 往下滚一屏再读, 读完滚回顶部(后面的步骤从第一张卡片开始)
+    # 没有坐标的桩排在最后并写明原因: 还没有编号的写"还没有这台桩的信息", 有编号但平台没登记位置的写"平台没有登记这台桩的位置"
+    # (测试服务带着模拟平台之后, 预置的桩都查得到编号, 所以是后一种)。同一屏里它们必须都在有距离的卡片后面
+    lines = [l.strip() for l in out.splitlines() if l.strip()]
+    first_no = next((i for i, l in enumerate(lines) if NO_INFO.search(l)), None)
+    last_dist = max([i for i, l in enumerate(lines) if re.search(r'\d+ 米', l)] or [-1])
+    order_ok = first_no is None or first_no > last_dist
+    # 有坐标的卡片多时一屏装不下, 往下滚到看见为止; 读完滚回顶部(后面的步骤从第一张卡片开始)
+    no_info = [l for l in lines if NO_INFO.search(l)]
+    ups = 0
+    while not no_info and ups < 6:
         drive.sh('input', 'swipe', '540', '1900', '540', '700', '500')
+        ups += 1
         time.sleep(1.5)
-        no_info = [t for t in drive.texts() if '还没有这台桩的信息' in t]
+        no_info = [t for t in drive.texts() if NO_INFO.search(t)]
+    for _ in range(ups):
         drive.sh('input', 'swipe', '540', '700', '540', '2100', '500')
-        time.sleep(1.5)
-    report(len(no_info) >= 1, '没有信息的桩排在后面并写明原因', '%d 台' % len(no_info))
+        time.sleep(1.0)
+    report(len(no_info) >= 1 and order_ok, '没有信息的桩排在后面并写明原因', '%d 台 %s%s' % (len(no_info), no_info[:1], '' if order_ok else '; 顺序不对'))
 
 
 def record():
     print('== 记录位置')
-    drive.launch(3)
+    relaunch()
     rows = row_nodes()
     if not rows:
         report(False, '首页上有带坐标的卡片')
@@ -200,7 +238,7 @@ def record():
 
 def misc():
     print('== 查看地图、改名、删除')
-    drive.launch(3)
+    relaunch()
     close_overlay()          # 上一轮可能把地图或别的页面留着
     # 从列表顶部开始: 排在前面的是有坐标的卡片(要在 school、home 之后跑), 没有坐标的预置桩点"查看位置"只会弹提示
     drive.sh('input', 'swipe', '540', '700', '540', '2100', '500')

@@ -33,17 +33,6 @@ object QrDecode {
     fun decodeDeviceNo(uri: Uri, resolver: (Uri) -> InputStream?): String? =
         decodeRaw(uri, resolver)?.let { extractDeviceNo(it) }
 
-    /** 从令牌二维码内容(EVTOKEN:{json})解析出 (openId, authorization) */
-    fun extractToken(content: String): Pair<String, String>? = try {
-        val json = content.trim().removePrefix("EVTOKEN:")
-        val o = org.json.JSONObject(json)
-        val oid = o.optString("openId")
-        val auth = o.optString("authorization")
-        if (oid.isNotEmpty() && auth.isNotEmpty()) oid to auth else null
-    } catch (e: Exception) {
-        null
-    }
-
     private fun decodeScaled(
         uri: Uri,
         resolver: (Uri) -> InputStream?,

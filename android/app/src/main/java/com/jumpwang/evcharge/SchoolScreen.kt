@@ -100,7 +100,8 @@ private val ErrRed = Color(0xFFCC3322)
  * 全校充电桩页, 作为一层盖在主界面上(做法与内嵌地图相同)。
  * 名单来自安装包里预置的 [piles]。每一行的空闲数由 [loadOverview] 一次请求取得, 不逐台查;
  * 点开一行才用 [loadDetail] 查这一台的插口明细。
- * 两个加载函数都返回 (结果, 失败原因), 两者必有一个为空; 令牌过期时由调用方换新令牌后重试。
+ * 两个加载函数都返回 (结果, 失败原因), 两者必有一个为空。网络不好时 Api 按规则重试, 每次重试之前调用传给它的
+ * [Api.RetryListener], 页面上写明"正在重试"。
  *
  * 排序: 默认是有空闲的在前。排序菜单里选"按距离排序"时, 用 [locate] 取一次位置、排一次;
  * 平时不取位置。位置、是否正在取、取不到的原因由 App 保存(与首页共用), 通过 [fix]、[locating]、
@@ -110,8 +111,8 @@ private val ErrRed = Color(0xFFCC3322)
 fun SchoolScreen(
     piles: List<SchoolPile>,
     myGids: Set<String>,                                   // 已经在主列表里的桩
-    loadOverview: suspend () -> Pair<Map<String, NearbyStatus>?, String?>,
-    loadDetail: suspend (SchoolPile) -> Pair<StationSnapshot?, String?>,
+    loadOverview: suspend (onRetry: Api.RetryListener) -> Pair<Map<String, NearbyStatus>?, String?>,
+    loadDetail: suspend (SchoolPile, onRetry: Api.RetryListener) -> Pair<StationSnapshot?, String?>,
     onAdd: (SchoolPile) -> Unit,
     fix: Fix?,                                             // 最近一次取到的位置
     locating: Boolean,                                     // 正在取位置
@@ -135,10 +136,12 @@ fun SchoolScreen(
     var overviewError by remember { mutableStateOf<String?>(null) }
     var overviewAt by remember { mutableStateOf<Long?>(null) }
     var loadingOverview by remember { mutableStateOf(false) }
+    var overviewRetrying by remember { mutableStateOf<String?>(null) }     // 正在重试时写明第几次、原因; 不在重试时是 null
     var query by remember { mutableStateOf("") }
     var expanded by remember { mutableStateOf<String?>(null) }          // 展开的那一台的 GID
     val details = remember { mutableStateMapOf<String, StationSnapshot>() }
     val detailErrors = remember { mutableStateMapOf<String, String>() }
+    val detailRetrying = remember { mutableStateMapOf<String, String>() }
     var loadingDetail by remember { mutableStateOf<String?>(null) }
     var showMap by remember { mutableStateOf(false) }                   // 全校地图
     var mapTarget by remember { mutableStateOf<SchoolPile?>(null) }     // 在地图上定位某一台
@@ -159,8 +162,9 @@ fun SchoolScreen(
     fun refreshOverview() {
         if (loadingOverview) return
         loadingOverview = true
+        overviewRetrying = null
         scope.launch {
-            val (result, err) = loadOverview()
+            val (result, err) = loadOverview(Api.RetryListener { n, wait, why -> overviewRetrying = retryLine(n, wait, why) })
             if (result != null) {
                 overview = result
                 overviewError = null
@@ -168,6 +172,7 @@ fun SchoolScreen(
             } else {
                 overviewError = err ?: "查询失败"     // 失败时保留上一次的概况
             }
+            overviewRetrying = null
             loadingOverview = false
         }
     }
@@ -175,14 +180,16 @@ fun SchoolScreen(
     fun loadDetailOf(pile: SchoolPile) {
         if (loadingDetail == pile.gid) return
         loadingDetail = pile.gid
+        detailRetrying.remove(pile.gid)
         scope.launch {
-            val (result, err) = loadDetail(pile)
+            val (result, err) = loadDetail(pile, Api.RetryListener { n, wait, why -> detailRetrying[pile.gid] = retryLine(n, wait, why) })
             if (result != null) {
                 details[pile.gid] = result
                 detailErrors.remove(pile.gid)
             } else {
                 detailErrors[pile.gid] = err ?: "查询失败"
             }
+            detailRetrying.remove(pile.gid)
             loadingDetail = null
         }
     }
@@ -272,7 +279,7 @@ fun SchoolScreen(
                 // 标题下面: 概况(占整行宽度); 选了"按距离排序"时还有位置是几点取的、精度多少
                 val ov = overview
                 val sub = when {
-                    ov == null && loadingOverview -> "正在获取 ${piles.size} 台的空闲数…"
+                    ov == null && loadingOverview -> overviewRetrying ?: "正在获取 ${piles.size} 台的空闲数…"
                     ov == null -> "没有取到空闲数：${overviewError ?: "未知原因"}"
                     else -> {
                         val free = piles.count { val s = ov[it.gid]; s != null && s.online && (s.free ?: 0) > 0 }
@@ -287,7 +294,13 @@ fun SchoolScreen(
                     }
                 }
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                    if (sub.isNotEmpty()) Text(sub, fontSize = 12.sp, color = Color.Gray)
+                    if (sub.isNotEmpty()) {
+                        Text(sub, fontSize = 12.sp, color = if (ov == null && overviewRetrying != null) BusyFg else Color.Gray)
+                    }
+                    // 上一次的概况还在, 这一次正在重试: 写明第几次、原因
+                    if (ov != null && overviewRetrying != null) {
+                        Text(overviewRetrying!!, fontSize = 12.sp, color = BusyFg)
+                    }
                     if (ov != null && overviewError != null) {
                         Text("刷新失败：$overviewError（显示的是上一次的结果）", fontSize = 12.sp, color = ErrRed)
                     }
@@ -366,6 +379,7 @@ fun SchoolScreen(
                                 expanded = expanded == p.gid,
                                 detail = details[p.gid],
                                 detailError = detailErrors[p.gid],
+                                detailRetrying = detailRetrying[p.gid],
                                 loadingDetail = loadingDetail == p.gid,
                                 distance = if (sortMode == SortMode.BY_DISTANCE) {
                                     fix?.let { f -> distanceOf(p)?.let { Geo.formatDistance(it) } }
@@ -444,6 +458,7 @@ private fun SchoolRow(
     expanded: Boolean,
     detail: StationSnapshot?,
     detailError: String?,
+    detailRetrying: String?,      // 正在重试时写明第几次、原因
     loadingDetail: Boolean,
     distance: String? = null,     // 选了"按距离排序"之后才有: 到这台桩的距离
     fix: PileFix? = null,         // 这台桩的现场记录(没有就是 null)
@@ -528,9 +543,16 @@ private fun SchoolRow(
                     channels == null && detailError != null ->
                         Text(detailError, fontSize = 13.sp, color = ErrRed,
                             modifier = Modifier.padding(vertical = 4.dp))
+                    channels == null && detailRetrying != null ->
+                        Text(detailRetrying, fontSize = 13.sp, color = BusyFg,
+                            modifier = Modifier.padding(vertical = 4.dp))
                     channels == null ->
                         Text("正在查询这一台的插口…", fontSize = 13.sp, color = Color.Gray,
                             modifier = Modifier.padding(vertical = 4.dp))
+                }
+                // 已有上一次的明细、这一次正在重试: 在明细下面写明
+                if (channels != null && detailRetrying != null) {
+                    Text(detailRetrying, fontSize = 12.sp, color = BusyFg, modifier = Modifier.padding(top = 2.dp))
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     if (inMyList) {

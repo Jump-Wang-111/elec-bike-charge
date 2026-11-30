@@ -203,6 +203,12 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 - `mitm/patch_token_store_keepalive.py`、`mitm/patch_token_store_nodelay.py`、`mitm/patch_token_store_proxy.py` - 给令牌服务就地打开保持连接、关掉 Nagle、加代理接口
 - `mitm/deploy_proxy.sh` - 分三步部署上面三个补丁（不带参数只核对，`--run` 执行，`--verify` 只验证）
 - `mitm/measure_keepalive.py`、`mitm/measure_proxy.py` - 从本机经公网实测保持连接和代理接口（只读）
+- `_fix/test_server.py` - 本机的测试用令牌服务：打全部七个补丁，同一个进程里带一个模拟的充电桩平台（`mock_platform.py`）
+- `_fix/mock_platform.py` - 模拟的充电桩平台：只实现 App 用到的三个接口，可以按控制文件制造故障，记录收到的每个请求
+- `_fix/fault_proxy.py` - 夹在模拟器和测试服务之间的转发器，按控制文件让请求失败（502/503/504/429、断开、挂着不回、截断、拒绝连接）
+- `_fix/retry_test.py` - 在模拟器上验证 App 的查询经由服务器和重试规则（11 个场景、49 项）
+- `_fix/real_server_test.py` - 在模拟器上对真实服务器做端到端测试（只读）
+- `_fix/real_update_test.py` - 在模拟器上走一遍 App 内更新（装旧版，经真实服务器下载安装包装成新版）
 - `mitm/iptables.sh` - 服务器上的防火墙规则脚本（线上叫 `/usr/local/sbin/evcharge-iptables.sh`）：重定向发往平台的连接，并禁止代理程序去连 8080 端口
 - `mitm/deploy_harden.sh`、`mitm/verify_harden.sh`、`mitm/inspect_harden.sh` - 代理程序加固（只监听本机、不许连自己的 8080）的部署、验证、部署前检查
 - `mitm/dump_nearby.sh` - 在服务器上向平台查一次学校周边 1.5 公里内的设备（输出给下一个脚本用）

@@ -61,6 +61,7 @@ data class StationUiState(
     val loading: Boolean = false,
     val error: String? = null,
     val updatedAt: Long? = null,
+    val retrying: String? = null,      // 刷新过程中正在按规则重试: 写明第几次、原因; 不在重试时是 null
 ) {
     val freeCount: Int
         get() = snapshot?.channels?.count { it.status == "I" } ?: 0

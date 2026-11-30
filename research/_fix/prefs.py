@@ -56,6 +56,9 @@ def show(text):
 
 def main():
     a = sys.argv[1:]
+    if not a:
+        print(__doc__.strip())
+        return 1
     if a[0] == 'show':
         show(read())
     elif a[0] == 'save':
@@ -83,4 +86,5 @@ def main():
     return 0
 
 
-sys.exit(main())
+if __name__ == '__main__':      # 被别的测试脚本 import 时(retry_test.py 用它的 read 和 write)不执行命令
+    sys.exit(main())

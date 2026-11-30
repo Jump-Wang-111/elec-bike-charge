@@ -4,25 +4,22 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** 本地持久化：桩列表 + 访问令牌 + 上一次取到的现场记录的桩位置 */
+/** 本地持久化：桩列表 + 服务器地址 + 上一次取到的现场记录的桩位置 */
 class Store(context: Context) {
     private val sp = context.getSharedPreferences("evcharge", Context.MODE_PRIVATE)
 
-    // ------- 令牌凭据（由令牌服务自动获取更新，无需手动填写） -------
-    var openId: String
-        get() = sp.getString("openId", "") ?: ""
-        set(v) = sp.edit().putString("openId", v).apply()
+    // ------- 令牌凭据 -------
+    // 1.3.0 起平台令牌只在服务器上, 手机上不存(对平台的查询全部经由服务器)。
+    // 1.2.x 及更早的版本在本机存过 openId、authorization、credUpdatedAt 三项, 升级后第一次启动时清掉
 
-    var authorization: String
-        get() = sp.getString("authorization", "") ?: ""
-        set(v) = sp.edit().putString("authorization", v).apply()
+    /** 清掉旧版本存在本机的平台令牌。没有可清的时候什么都不写 */
+    fun clearCredentials() {
+        if (sp.contains("openId") || sp.contains("authorization") || sp.contains("credUpdatedAt")) {
+            sp.edit().remove("openId").remove("authorization").remove("credUpdatedAt").apply()
+        }
+    }
 
-    /** 上次成功获取凭据的时间(ms)，用于设置页显示状态 */
-    var credUpdatedAt: Long
-        get() = sp.getLong("credUpdatedAt", 0L)
-        set(v) = sp.edit().putLong("credUpdatedAt", v).apply()
-
-    /** PC端令牌中继服务地址（如 http://192.168.x.x:8734），留空禁用 */
+    /** 服务器(令牌服务)的地址，形如 http://主机:端口/?key=密钥。留空表示还没有配置: 这时什么都查不了 */
     var relayUrl: String
         get() = sp.getString("relayUrl", "") ?: ""
         set(v) = sp.edit().putString("relayUrl", v).apply()

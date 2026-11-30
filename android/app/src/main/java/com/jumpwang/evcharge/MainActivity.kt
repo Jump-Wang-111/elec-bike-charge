@@ -189,22 +189,12 @@ fun App() {
     fun reload() {
         stations.clear()
         stations.addAll(store.loadStations().map { StationUiState(it) })
-        Api.openId = store.openId
-        Api.authorization = store.authorization
     }
 
     fun persist() = store.saveStations(stations.map { it.station })
 
-    /** 平台判定令牌过期(code 02)之后, 向令牌服务换一次新令牌。成功返回 null, 失败返回原因 */
-    suspend fun renewToken(): String? {
-        val err = withContext(Dispatchers.IO) { Api.fetchFromRelay(store.relayUrl) }
-        if (err != null) return err
-        store.openId = Api.openId
-        store.authorization = Api.authorization
-        store.credUpdatedAt = System.currentTimeMillis()
-        tokenExpired = false
-        return null
-    }
+    // 每台场地刷新各自的任务。同一台又刷新一次时先把上一次的停掉: 正在进行的请求和重试前的等待都立刻停
+    val refreshJobs = remember { HashMap<Long, kotlinx.coroutines.Job>() }
 
     /** 把一台场地的状态写回列表。等待网络期间这台场地可能已经被删除, 所以按 id 找, 找不到就不写 */
     fun putState(id: Long, state: StationUiState) {
@@ -212,21 +202,30 @@ fun App() {
         if (i >= 0) stations[i] = state
     }
 
-    fun refreshOne(id: Long, allowRelayRetry: Boolean = true): kotlinx.coroutines.Job? {
+    fun refreshOne(id: Long): kotlinx.coroutines.Job? {
         val cur = stations.firstOrNull { it.station.id == id } ?: return null
-        return scope.launch {
-            var st = cur.copy(loading = true, error = null)
+        refreshJobs.remove(id)?.cancel()
+        val job = scope.launch {
+            var st = cur.copy(loading = true, error = null, retrying = null)
             putState(id, st)
-            var gid = st.station.gid
-            var op = st.station.operatorId
             try {
+                if (store.relayUrl.isEmpty()) {
+                    throw NetworkException("还没有配置服务器地址，请先在右上角的设置里填写")
+                }
+                // 按规则重试时, 在卡片上写明第几次、原因
+                val listener = Api.RetryListener { n, wait, why ->
+                    val i = stations.indexOfFirst { it.station.id == id }
+                    if (i >= 0) stations[i] = stations[i].copy(retrying = retryLine(n, wait, why))
+                }
+                var gid = st.station.gid
+                var op = st.station.operatorId
                 if (gid == null || op == null) {
-                    val (g, o) = Api.deviceByQr(st.station.qrDevice)
+                    val (g, o) = Api.deviceByQr(store.relayUrl, st.station.qrDevice, listener)
                     gid = g; op = o
                     st.station.gid = g
                     st.station.operatorId = o
                 }
-                val snap = Api.stationStatus(gid!!, op ?: "100664")
+                val snap = Api.stationStatus(store.relayUrl, gid!!, op ?: "100664", listener)
                 st.station.deviceName = snap.deviceName
                 // 自动命名: 平台返回了场地名且用户没改过名 → 用场地名做标题
                 if (st.station.autoNamed && !snap.deviceName.isNullOrEmpty()
@@ -236,33 +235,26 @@ fun App() {
                 tokenExpired = false
                 putState(id, st.copy(
                     loading = false, snapshot = snap,
-                    updatedAt = System.currentTimeMillis(), error = null,
+                    updatedAt = System.currentTimeMillis(), error = null, retrying = null,
                 ))
                 persist()
+            } catch (e: CancellationException) {
+                throw e             // 又刷新了一次, 或者页面关了: 这一次的结果不写
             } catch (e: TokenExpiredException) {
-                // 失败点B: 平台明确返回02(事实)。尝试令牌服务换新(单次,不重试)
-                if (allowRelayRetry && store.relayUrl.isNotEmpty()) {
-                    val err = renewToken()
-                    if (err == null) {
-                        refreshOne(id, allowRelayRetry = false)
-                        return@launch
-                    }
-                    // 失败点C: 令牌服务连不上——区分于"过期"本身
-                    tokenExpired = true
-                    putState(id, st.copy(
-                        loading = false,
-                        error = "令牌已过期，$err（可稍后手动刷新）"))
-                } else {
-                    tokenExpired = true
-                    putState(id, st.copy(loading = false, error = "令牌已过期（未配置令牌服务）"))
-                }
+                // 平台(经由服务器)明确回 02: 服务器上的令牌不能用。令牌不在手机上, App 做不了什么, 服务器会定期换新的
+                tokenExpired = true
+                putState(id, st.copy(loading = false, retrying = null, error = "${e.message}，稍后再刷新"))
             } catch (e: NetworkException) {
-                // 失败点A: 网络不可达——与令牌无关，不触发换令牌逻辑。原因由 Api 写详细, 这里原样显示, 不自动重试
-                putState(id, st.copy(loading = false, error = e.message ?: "网络连接失败"))
+                // 连不上、超时、应答没传完、服务器回错误码: Api 已经按规则重试过(重试过程写在卡片上), 原因由 Api 写详细
+                tokenExpired = false
+                putState(id, st.copy(loading = false, retrying = null, error = e.message ?: "网络连接失败"))
             } catch (e: Exception) {
-                putState(id, st.copy(loading = false, error = e.message ?: "查询失败"))
+                tokenExpired = false
+                putState(id, st.copy(loading = false, retrying = null, error = e.message ?: "查询失败"))
             }
         }
+        refreshJobs[id] = job
+        return job
     }
 
     fun refreshAll() {
@@ -275,25 +267,20 @@ fun App() {
     }
 
     /**
-     * 全校页向平台发请求时用这个: 平台判定令牌过期就先换新令牌再重试一次(与 refreshOne 的处理相同)。
-     * 返回 (结果, 失败原因), 两者必有一个为空。调用前要确认配置了令牌服务地址。
+     * 全校页向服务器发请求时用这个: 返回 (结果, 失败原因), 两者必有一个为空。
+     * 网络不好时 Api 按规则重试, 每次重试之前调用 [onRetry](第几次、等几秒、原因), 页面上用来写"正在重试"
      */
-    suspend fun <T> schoolRequest(request: suspend () -> T): Pair<T?, String?> {
+    suspend fun <T> schoolRequest(
+        onRetry: Api.RetryListener = Api.NO_RETRY_LISTENER,
+        request: suspend (Api.RetryListener) -> T,
+    ): Pair<T?, String?> {
         return try {
-            request() to null
+            request(onRetry) to null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: TokenExpiredException) {
-            if (store.relayUrl.isEmpty()) {
-                tokenExpired = true
-                null to "令牌已过期（未配置令牌服务）"
-            } else {
-                val err = renewToken()
-                if (err != null) {
-                    tokenExpired = true
-                    null to "令牌已过期，$err（可稍后手动刷新）"
-                } else {
-                    try { request() to null } catch (e: Exception) { null to (e.message ?: "查询失败") }
-                }
-            }
+            tokenExpired = true
+            null to "${e.message}，稍后再刷新"
         } catch (e: Exception) {
             null to (e.message ?: "查询失败")
         }
@@ -372,9 +359,9 @@ fun App() {
             .mapNotNull { it.gid }
             .distinct()
         if (gids.isEmpty()) return null
-        if (store.relayUrl.isEmpty()) return "没有配置令牌服务地址"
+        if (store.relayUrl.isEmpty()) return "没有配置服务器地址"
         return try {
-            val table = withContext(Dispatchers.IO) { Api.fetchDeviceLocations(store.relayUrl, gids) }
+            val table = Api.fetchDeviceLocations(store.relayUrl, gids)
             // 等待期间列表可能变化, 所以按 GID 逐个补全, 再按 id 写回。坐标放进新的 Station 对象再写回列表,
             // 原因见"重命名"那里
             stations.toList().forEach { state ->
@@ -393,16 +380,17 @@ fun App() {
     }
 
     /**
-     * 向令牌服务取一次现场记录的桩位置。取到了就换掉手里的这一份并存到本机;
-     * 取不到时保留原来的这一份, 并记下原因(界面上写明"用的是某时取到的")。不自动重试
+     * 向服务器取一次现场记录的桩位置。取到了就换掉手里的这一份并存到本机;
+     * 取不到时保留原来的这一份, 并记下原因(界面上写明"用的是某时取到的")。
+     * 网络不好时 Api 按规则重试, 重试完了还不行才算取不到
      */
     suspend fun loadFixes() {
         if (store.relayUrl.isEmpty()) {
-            fixesError = null          // 没有配置地址, 所以没有去取; 全校页上另外写明"没有配置令牌服务地址"
+            fixesError = null          // 没有配置地址, 所以没有去取; 全校页上另外写明"没有配置服务器地址"
             return
         }
         try {
-            val table = withContext(Dispatchers.IO) { Api.fetchFixes(store.relayUrl) }
+            val table = Api.fetchFixes(store.relayUrl)
             fixes = table
             fixesAt = System.currentTimeMillis()
             store.saveFixes(table, fixesAt)
@@ -526,24 +514,15 @@ fun App() {
         }
     }
 
-    // 初始化: 若配置了令牌服务则先取一次凭据, 再刷新
+    // 初始化: 读出保存的场地, 取现场记录, 自动查一次 App 更新, 然后刷新全部状态。
+    // 对平台的查询全部经由服务器, 手机上不再存令牌(1.3.0 起), 所以启动时没有"取令牌"这一步
     LaunchedEffect(Unit) {
         reload()
-        if (store.relayUrl.isNotEmpty() && store.authorization.isEmpty()) {
-            withContext(Dispatchers.IO) { Api.fetchFromRelay(store.relayUrl) }?.let { }
-            if (Api.authorization.isNotEmpty()) {
-                store.openId = Api.openId
-                store.authorization = Api.authorization
-                store.credUpdatedAt = System.currentTimeMillis()
-            }
-        } else {
-            Api.openId = store.openId
-            Api.authorization = store.authorization
-        }
-        // 现场记录另外去取, 不耽误状态刷新(令牌服务连不上时要等几秒才超时)
+        store.clearCredentials()      // 1.2.x 及更早的版本在本机存过平台令牌: 升级后清掉
+        // 现场记录另外去取, 不耽误状态刷新(服务器连不上时要等重试结束才报失败)
         launch { loadFixes() }
         // App 更新: 清掉已经装上的旧版本留下的安装包, 并自动查一次有没有新版本
-        // (每个进程只查一次; 没有配置令牌服务地址时不查; 查不成不重试, 原因记在设置页里)
+        // (每个进程只查一次; 没有配置服务器地址时不查; 查不成的原因记在设置页里)
         Updater.init(context)
         Updater.autoCheck(context, store.relayUrl)
         refreshAll()
@@ -640,11 +619,11 @@ fun App() {
                 }
                 if (tokenExpired) {
                     Surface(
-                        Modifier.fillMaxWidth().clickable { showSettings = true },
+                        Modifier.fillMaxWidth().clickable { tokenExpired = false; refreshAll() },
                         color = Color(0xFFFFE9E9),
                     ) {
                         Text(
-                            "令牌已过期，还没有换成新令牌。点右上角刷新会再试一次；一直不行请检查设置里的令牌服务地址（点这里打开设置）",
+                            "服务器上的令牌已过期，暂时查不了状态。服务器会定期换成新令牌，稍后点右上角刷新再试（点这里重新刷新）",
                             color = Color(0xFFCC3322),
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                             fontSize = 14.sp,
@@ -715,8 +694,12 @@ fun App() {
             SchoolScreen(
                 piles = schoolPiles,
                 myGids = stations.mapNotNull { it.station.gid }.toSet(),
-                loadOverview = { schoolRequest { Api.nearbyOverview() } },
-                loadDetail = { pile -> schoolRequest { Api.stationStatus(pile.gid, SCHOOL_OPERATOR) } },
+                loadOverview = { onRetry ->
+                    schoolRequest(onRetry) { Api.nearbyOverview(store.relayUrl, schoolPiles.map { it.gid }, it) }
+                },
+                loadDetail = { pile, onRetry ->
+                    schoolRequest(onRetry) { Api.stationStatus(store.relayUrl, pile.gid, SCHOOL_OPERATOR, it) }
+                },
                 onAdd = { addSchoolPile(it) },
                 fix = fix,
                 locating = locating,
@@ -753,9 +736,7 @@ fun App() {
                 hasServer = store.relayUrl.isNotEmpty(),
                 initialName = store.fixName,
                 locate = { onFix -> locateForRecording(onFix) },
-                upload = { lat, lng, acc, name ->
-                    withContext(Dispatchers.IO) { Api.uploadFix(store.relayUrl, t.gid, lat, lng, acc, name) }
-                },
+                upload = { lat, lng, acc, name -> Api.uploadFix(store.relayUrl, t.gid, lat, lng, acc, name) },
                 onUploaded = { result ->
                     // 上传成功: 服务器给的结果就是这台桩现在的位置, 直接用上(别的桩下次取记录时再更新)
                     fixes = fixes + (t.gid to result)
@@ -777,8 +758,6 @@ fun App() {
 
     // ---------- 弹窗 ----------
     if (showSettings) SettingsDialog(store, onOpenUpdate = { showSettings = false; showUpdate = true }) {
-        Api.openId = store.openId
-        Api.authorization = store.authorization
         tokenExpired = false
         showSettings = false
         refreshAll()
@@ -971,9 +950,13 @@ fun StationCard(
             val channels = st.snapshot?.channels
             if (channels == null) {
                 Text(
-                    st.error ?: "点击右上角刷新按钮加载状态…",
+                    st.error ?: st.retrying ?: "点击右上角刷新按钮加载状态…",
                     fontSize = 13.sp,
-                    color = if (st.error != null) Color(0xFFCC3322) else Color.Gray,
+                    color = when {
+                        st.error != null -> Color(0xFFCC3322)
+                        st.retrying != null -> BusyFg
+                        else -> Color.Gray
+                    },
                     modifier = Modifier.padding(vertical = 16.dp),
                 )
             } else {
@@ -985,6 +968,10 @@ fun StationCard(
                         row.forEach { ch -> ChannelChip(ch, Modifier.weight(1f)) }
                         repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
+                }
+                // 这一台以前查到过数据、这一次刷新正在按规则重试: 上面显示的是上一次的结果, 这里写明第几次、原因
+                st.retrying?.let {
+                    Text(it, fontSize = 12.sp, color = BusyFg, modifier = Modifier.padding(top = 6.dp))
                 }
                 // 这一台以前查到过数据、最近一次刷新失败了: 上面显示的是上一次的结果, 这里写明原因。
                 // 不写的话卡片看上去和正常时一样, 只有"更新于"的时间是旧的(2026-11-24 模拟器实测)
@@ -1109,7 +1096,6 @@ fun SettingsDialog(store: Store, onOpenUpdate: () -> Unit, onSave: () -> Unit) {
     val context = LocalContext.current
     var relay by remember { mutableStateOf(store.relayUrl) }
     var qrMsg by remember { mutableStateOf<String?>(null) }
-    val credTime = store.credUpdatedAt
     // App 更新: 检查的结果和下载的进度都在 Updater 里(启动时自动查过一次)
     val updateCheck by Updater.check.collectAsState()
     val updateJob by Updater.job.collectAsState()
@@ -1124,24 +1110,14 @@ fun SettingsDialog(store: Store, onOpenUpdate: () -> Unit, onSave: () -> Unit) {
                         runCatching { context.contentResolver.openInputStream(u) }.getOrNull()
                     }
                 } catch (e: Exception) { null }
-                val pair = raw?.let { QrDecode.extractToken(it) }
-                // 二维码里是一行服务器地址(含密钥): 填进地址栏, 点"保存"才生效。给朋友配置时不用手敲那一长串
+                // 二维码里是一行服务器地址(含密钥): 填进地址栏, 点"保存"才生效。给朋友配置时不用手敲那一长串。
+                // 1.3.0 起手机上不再有令牌, 旧格式的"令牌二维码"不再识别
                 val url = raw?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-                when {
-                    url != null -> {
-                        relay = url
-                        qrMsg = "✓ 已识别服务器地址，点“保存”生效"
-                    }
-                    // 旧的令牌二维码格式(服务器出问题时才用得到)
-                    pair != null -> {
-                        store.openId = pair.first
-                        store.authorization = pair.second
-                        store.credUpdatedAt = System.currentTimeMillis()
-                        Api.openId = pair.first
-                        Api.authorization = pair.second
-                        qrMsg = "✓ 已导入令牌"
-                    }
-                    else -> qrMsg = "没有识别到服务器地址，也没有识别到令牌二维码"
+                if (url != null) {
+                    relay = url
+                    qrMsg = "✓ 已识别服务器地址，点“保存”生效"
+                } else {
+                    qrMsg = "没有识别到服务器地址"
                 }
             }.start()
         }
@@ -1154,17 +1130,12 @@ fun SettingsDialog(store: Store, onOpenUpdate: () -> Unit, onSave: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = relay, onValueChange = { relay = it },
-                    label = { Text("令牌服务地址") },
+                    label = { Text("服务器地址（令牌服务）") },
                     singleLine = true,
                 )
-                Spacer(Modifier.height(10.dp))
                 Text(
-                    if (credTime > 0)
-                        "✓ 已更新 " + SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
-                            .format(Date(credTime))
-                    else "未获取",
-                    fontSize = 13.sp,
-                    color = if (credTime > 0) FreeFg else Color(0xFF8A919F),
+                    "查桩的状态、取位置和现场记录都要经过这台服务器",
+                    fontSize = 12.sp, color = Color(0xFF8A919F),
                 )
                 TextButton(onClick = {
                     qrLauncher.launch(PickVisualMediaRequest(
@@ -1283,12 +1254,13 @@ fun AddStationDialog(store: Store, onDone: (String) -> Unit, onDismiss: () -> Un
                     error = null
                     Thread {
                         try {
+                            if (store.relayUrl.isEmpty()) throw IllegalStateException("还没有配置服务器地址，请先在设置里填写")
                             kotlinx.coroutines.runBlocking {
-                                Api.deviceByQr(q)  // 平台校验: 设备真实存在且令牌有效
+                                Api.deviceByQr(store.relayUrl, q)  // 经服务器向平台核实: 设备真实存在
                             }
                             onDone(q)
                         } catch (e: Exception) {
-                            error = if (e is TokenExpiredException) "令牌失效，请稍后在设置中检查令牌服务"
+                            error = if (e is TokenExpiredException) "服务器上的令牌已过期，请稍后再添加"
                             else "平台查无此设备（${e.message}）"
                             busy = false
                         }
