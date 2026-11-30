@@ -131,9 +131,9 @@ def use_store(base):
             "    import fcntl\n"
             "    fd = open(push_token.LOCK, 'r+')\n"
             "    fcntl.flock(fd, fcntl.LOCK_EX)\n"
-            "    print('locked %%r' %% time.time(), flush=True)\n"
+            "    print('locked %%r' %% time.monotonic(), flush=True)\n"
             "    time.sleep(float(a[1]))\n"
-            "    print('released %%r' %% time.time(), flush=True)\n"
+            "    print('released %%r' %% time.monotonic(), flush=True)\n"
             "    sys.exit(0)\n"
             "if a and a[0] == '--record':\n"      # 模拟 capture.py 记录一个新令牌
             "    tok = 'tok-' + a[2]\n"
@@ -274,11 +274,11 @@ push_token.record_token("oid", "tok-D", "00", "查询成功")
 holder = subprocess.Popen([sys.executable, CLI, "--hold", "2"], stdout=subprocess.PIPE, text=True)
 t_lock = float(holder.stdout.readline().split()[1])       # 等它拿到锁
 r = push_token.attempt(); messages.append(r.message)
-t_done = time.time()                                      # attempt() 返回的时刻
+t_done = time.monotonic()                                  # attempt() 返回的时刻
 t_rel = float(holder.stdout.read().split()[1])            # 它释放锁的时刻
 holder.wait()
-# 证明"等过"的办法是比时刻: 推送返回的时刻不早于锁被释放的时刻。(早先的写法量本进程等了多久, 要求超过 1 秒;
-# 持有者只持锁 2 秒, 本进程只要晚 1 秒多才开始, 量出来就不够, 2026-11-30 本机卡顿时这样失败过一次)
+# 证明"等过"的办法是比时刻: 推送返回的时刻不早于锁被释放的时刻。用单调时钟(同一台机器上各个进程共用): 墙钟会回跳——
+# 2026-11-30 本机的 Linux 子系统里, 持有者 sleep(2) 前后用墙钟量出来只差 0.7 秒, 两种按墙钟写的断言都这样失败过
 ok(r.ok and t_rel - t_lock >= 1.5 and t_done >= t_rel - 0.05,
    "别的进程拿着锁时会等它释放 (它持锁 %.1f 秒; 推送在它释放之后 %.2f 秒返回)" % (t_rel - t_lock, t_done - t_rel))
 

@@ -1,8 +1,9 @@
 """本地演练(不连服务器): 用服务器版 token_store.py 的一份拷贝, 验证
-  1. 四个补丁脚本能依次打上: 先增加 GET /devices 接口(patch_token_store.py), 再给它增加按设备编号过滤
+  1. 七个补丁脚本能依次打上: 先增加 GET /devices 接口(patch_token_store.py), 再给它增加按设备编号过滤
      (patch_token_store_gids.py), 再增加现场记录的桩位置 POST /fix 和 GET /fixes(patch_token_store_fixes.py),
-     再增加 App 更新的 GET /app/latest 和 GET /app/apk(patch_token_store_app.py)。
-     每个补丁都只新增行, 不删除也不改动原有任何一行; 重复执行是幂等的
+     再增加 App 更新的 GET /app/latest 和 GET /app/apk(patch_token_store_app.py), 再打开保持连接
+     (patch_token_store_keepalive.py), 再关掉 Nagle(patch_token_store_nodelay.py), 再增加 App 经由令牌服务查询平台的接口
+     (patch_token_store_proxy.py)。每个补丁都只新增行, 不删除也不改动原有任何一行; 重复执行是幂等的
   2. 打完补丁的服务: /devices 的行为(整张表、按编号过滤、各种错误情况), 以及原有接口没有被改坏
   3. /fix 与 /fixes: 检查(编号、范围、精度、名字、请求体大小)、分组(一组、两组、并列取先记录的、与上传先后无关)、
      名字的整理和排列、文件(临时文件不残留、损坏、写盘失败、100 条上限)、维护工具 fixes_tool.py、
@@ -10,10 +11,16 @@
   4. App 更新: 没发布、发布(app_release.py)、/app/latest 的各项信息、/app/apk 整包下载逐字节一致、
      各种 Range(开头、中间到末尾、末尾一段、起点超出、写得不对)、版本信息损坏、安装包不在或大小对不上、
      发布三版只留两版、回退、七种不合格的发布都被拒绝、撤掉发布、服务重启后还在、限速
-用法: python -I mitm/selftest_token_store.py [源文件]
-     源文件默认是 mitm/_server_token_store.py(四个补丁都没打的版本, 含密钥, 仅本地使用)。
+  5. 保持连接(HTTP/1.1): 同一条连接上连续请求各个接口, 每个应答都带 Content-Length; 空闲的连接到时间被服务器关掉;
+     HTTP/1.0 的客户端和写坏的请求照旧一问一答
+  6. 代理接口(用一个模拟的平台): 只开放三个接口、字段检查、服务器用自己的 openId 和令牌(App 传的不转发)、
+     平台的回答原样转回、令牌不能用且令牌换了就重发一次、没问成就立刻重试一次、两次都不成回 502、
+     概况只返回名单里的设备并在缓存时间内共用一份、同时问只问平台一次、不逐条记日志、计数、限速
+用法: python -I mitm/selftest_token_store.py [源文件] [--without-proxy]
+     源文件默认是 mitm/_server_token_store.py(七个补丁都没打的版本, 含密钥, 仅本地使用)。
      也可以给一份线上文件的拷贝(已带前几个补丁): 此时那几个补丁应报告 already patched, 其余正常打上。
      在服务器上部署之前, 就是用线上文件的副本来跑一遍。
+     --without-proxy: 不打代理接口的补丁, 也不测代理接口。单独部署"保持连接"补丁时用(那一步线上的文件没有代理接口)。
 服务对每个地址每分钟限 60 个请求, 所以检查项分成几个服务实例来跑, 每个实例的计数从头开始。
 """
 import difflib
@@ -32,18 +39,25 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer   # 模拟的平台用(不能写 http.server: 见上面 httpclient 的说明)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PY = sys.executable
-SRC = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, '_server_token_store.py')
+NO_PROXY = '--without-proxy' in sys.argv          # 不打、不测代理接口的补丁(见文件开头的用法)
+_args = [a for a in sys.argv[1:] if a != '--without-proxy']
+SRC = _args[0] if _args else os.path.join(HERE, '_server_token_store.py')
 KEY = 'selftest-key-0123456789'
 # 每个补丁预期新增的行数
 ADDED = {'patch_token_store.py': 18, 'patch_token_store_gids.py': 20, 'patch_token_store_fixes.py': 212,
-         'patch_token_store_app.py': 133}
+         'patch_token_store_app.py': 133, 'patch_token_store_keepalive.py': 61, 'patch_token_store_nodelay.py': 1,
+         'patch_token_store_proxy.py': 212}
 # 每个补丁打上之后, 文件里一定有、打之前一定没有的一串字符(用来判断是不是已经打过)
 SENTINEL = {'patch_token_store.py': 'DEVICES_FILE', 'patch_token_store_gids.py': 'def _query',
-            'patch_token_store_fixes.py': 'FIXES_FILE', 'patch_token_store_app.py': 'APP_DIR'}
+            'patch_token_store_fixes.py': 'FIXES_FILE', 'patch_token_store_app.py': 'APP_DIR',
+            'patch_token_store_keepalive.py': 'protocol_version = "HTTP/1.1"',
+            'patch_token_store_nodelay.py': 'disable_nagle_algorithm = True', 'patch_token_store_proxy.py': '_proxy_handle'}
 # 上传类检查用的桩编号(都是预置名单里真实的编号); 基准点在信息科技实验楼南侧
 G1, G2, G3 = 'FFFF000102078890', 'FFFF000102079310', 'FFFF000102108484'
 G4, G5, G6, G0 = 'FFFF000102075629', 'FFFF000102079077', 'FFFF000102124018', 'FFFF000000000000'
@@ -51,48 +65,174 @@ P_LAT, P_LNG = 39.95710, 116.31920
 N5, E5 = 5 / 111320, 5 / 85380              # 向北 5 米、向东 5 米对应的度数
 S300 = 300 / 111320
 
+# 这个自检的所有通信都只在本机的回环地址上进行, 不应当经过任何代理。
+# 如果运行自检的 shell 里设了 http_proxy 这类环境变量, 发给 127.0.0.1 的请求会被 urllib 转发给代理再转回来:
+# Python 3.10 的 urllib 不认识 no_proxy 里的通配写法(127.*), 只认完整的名字和域名后缀。
+# 2026-11-30 在 WSL 里就是这样: 请求绕到 Windows 上的代理软件, 偶发卡满 5 秒超时(strace 看到 connect 到代理的端口后 poll 等满 5 秒)。
+# 所以一开始就把这些变量从本进程的环境里去掉(服务实例是子进程, 继承的是去掉之后的环境), 自己发的请求也用不带代理的 opener。
+for _k in [k for k in os.environ if len(k) > 5 and k[-6] == '_' and k[-5:].lower() == 'proxy']:
+    del os.environ[_k]
+DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))     # 不看环境变量和系统设置, 一律直连
 
-def http(method, url, body=None):
-    """返回 (状态码, 响应体)。连不上时状态码为 0"""
+
+CONN_ERR = []      # 整个过程中每一次连接层面的失败(状态码 0): 等了多久、哪个请求、异常文字、服务进程当时是否还在
+LIVE = {}          # 正在运行的服务实例: 端口 -> 子进程(出错时用它判断服务进程还在不在)
+
+
+def http(method, url, body=None, probe=False):
+    """返回 (状态码, 响应体)。连不上时状态码为 0, 并记进 CONN_ERR。
+    probe=True 是服务刚启动时的探测(那时连不上是正常的), 不记"""
     req = urllib.request.Request(url, data=body, method=method)
+    t = time.monotonic()
     try:
-        with urllib.request.urlopen(req, timeout=5) as r:
+        with DIRECT.open(req, timeout=5) as r:
             return r.status, r.read()
     except urllib.error.HTTPError as e:
         return e.code, e.read()
     except OSError as e:
+        if not probe:
+            p = LIVE.get(int(url.split(':', 2)[2].split('/', 1)[0]))
+            CONN_ERR.append('等了 %.2f 秒; %s %s; %r; 服务进程%s; 线程 %s' % (
+                time.monotonic() - t, method, url.split('?', 1)[0][-70:], e,
+                '还在' if p is not None and p.poll() is None else '不在了' if p is not None else '不是本测试启动的', threading.current_thread().name))
         return 0, repr(e).encode()
 
 
 class Service:
     """打完补丁的服务的一个运行实例(临时端口, 临时文件, 测试密钥)"""
 
-    def __init__(self, run_text, tmp):
+    def __init__(self, run_text, tmp, env=None, log=None):
+        """env: 额外给子进程的环境变量; log: 把服务的标准输出(日志)写进这个文件, 不给就丢弃"""
         s = socket.socket()
         s.bind(('127.0.0.1', 0))
         self.port = s.getsockname()[1]
         s.close()
         self.file = '%s/run_%d.py' % (tmp, self.port)
         open(self.file, 'w', encoding='utf-8').write(run_text.replace('PORT = 8734', 'PORT = %d' % self.port))
-        self.proc = subprocess.Popen([PY, '-I', self.file], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        e = dict(os.environ)
+        e.update(env or {})
+        self.log = open(log, 'ab') if log else subprocess.DEVNULL
+        # 错误输出写文件, 不用管道: 管道没有人读, 写满了子进程就会卡住
+        self.err_file = '%s/err_%d.log' % (tmp, self.port)
+        self.err = open(self.err_file, 'ab')
+        self.proc = subprocess.Popen([PY, '-I', self.file], stdout=self.log, stderr=self.err, env=e)
+        LIVE[self.port] = self.proc
         self.base = 'http://127.0.0.1:%d' % self.port
         self.up = False
         for _ in range(60):
             if self.proc.poll() is not None:
                 break
-            if http('GET', self.base + '/ping')[0] == 200:
+            if http('GET', self.base + '/ping', probe=True)[0] == 200:
                 self.up = True
                 break
             time.sleep(0.1)
 
     def stop(self):
+        LIVE.pop(self.port, None)
         if self.proc.poll() is None:
             self.proc.terminate()
             self.proc.wait(5)
+        if self.log is not subprocess.DEVNULL:
+            self.log.close()
+        self.err.close()
 
     def why_down(self):
-        """没有起来时, 子进程的最后一段输出"""
-        return '' if self.up else '子进程已退出: ' + self.proc.stderr.read().decode('utf-8', 'replace')[-200:]
+        """没有起来时, 子进程的最后一段错误输出"""
+        if self.up:
+            return ''
+        try:
+            with open(self.err_file, 'rb') as f:
+                f.seek(0, 2)
+                f.seek(max(0, f.tell() - 200))
+                return '子进程已退出: ' + f.read().decode('utf-8', 'replace')
+        except OSError:
+            return ''
+
+
+QR = '0400000000013703'
+G_BAD = 'FFFF000000000BAD'          # 模拟的平台对它回"用户不存在或已注销"
+STATUS_OK = {"code": "00", "msg": "查询成功",
+             "data": {"deviceName": "模拟的桩", "channelMap": {"1": {"channelStatus": "C"}, "2": {"channelStatus": "I"}}}}
+DEVICES = [{'GID': 'FFFF000102078890', 'freeChannel': 3, 'allChannel': 10, 'deviceStatus': '在线'},
+           {'GID': 'FFFF000102079310', 'freeChannel': None, 'allChannel': None, 'deviceStatus': '离线'},
+           {'GID': 'FFFF000102108484', 'freeChannel': 1, 'allChannel': 4, 'deviceStatus': '在线'},
+           {'GID': 'FFFF000000000XXX', 'freeChannel': 0, 'allChannel': 2, 'deviceStatus': '在线'},
+           {'GID': 'FFFF000000000YYY', 'freeChannel': 2, 'allChannel': 8, 'deviceStatus': '在线'}]
+OVERVIEW_OK = {"code": "00", "msg": "查询成功", "data": {"deviceList": DEVICES, "total": 5}}
+
+
+def mock_answer(st, api, form, auth):
+    """模拟的平台的回答: 令牌或 openId 不对回 02; 其他按接口给固定的回答"""
+    if auth != st.token[1] or form.get('openId') != st.token[0]:
+        return {"code": "02", "msg": "用户令牌校验失败"}
+    if api == 'chargingBike.do':
+        return STATUS_OK if form.get('GID') != G_BAD else {"code": "400", "msg": "用户不存在或已注销"}
+    if api == 'getChargingBikeByQrCode.do':
+        if form.get('qrCode') == QR:
+            return {"code": "00", "msg": "成功", "data": {"GID": G1, "operatorId": "100664", "deviceModel": "dpc"}}
+        return {"code": "400", "msg": "设备不存在"}
+    if api == 'getNearDevice.do':
+        return OVERVIEW_OK
+    return {"code": "404", "msg": "没有这个接口"}
+
+
+class MockServer(ThreadingHTTPServer):
+    """模拟的充电桩平台: 记录收到的每一个请求, 按设置制造故障"""
+
+    def handle_error(self, request, client_address):
+        pass          # 制造"不回应就断开"时, 收尾会报错; 这是故意的, 不打印
+    def __init__(self):
+        super().__init__(('127.0.0.1', 0), MockPlatform)
+        self.base = 'http://127.0.0.1:%d' % self.server_address[1]
+        self.token = ('oid-mock', 'tok-mock')     # 平台认可的 (openId, 令牌)
+        self.calls = []                           # 收到的请求: (接口名, 字段, authorization 头)
+        self.lock = threading.Lock()
+        self.fail = 0          # 接下来这么多个请求: 不回应, 直接断开
+        self.http500 = 0       # 接下来这么多个请求: 回 HTTP 500
+        self.garbage = 0       # 接下来这么多个请求: 回不是 JSON 的内容
+        self.delay = 0.0       # 每个请求先等这么多秒再回应
+        self.on_call = None    # 收到下一个请求时先调用它一次(用来模拟"平台回答的时候, 令牌正好换了")
+
+
+class MockPlatform(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        st = self.server
+        n = int(self.headers.get('Content-Length', 0))
+        form = {k: v[0] for k, v in urllib.parse.parse_qs(self.rfile.read(n).decode('utf-8', 'replace')).items()}
+        api, auth = self.path[1:], self.headers.get('authorization')
+        with st.lock:
+            st.calls.append((api, form, auth))
+            mode = next((m for m, v in (('fail', st.fail), ('http500', st.http500), ('garbage', st.garbage)) if v), None)
+            if mode == 'fail':
+                st.fail -= 1
+            elif mode == 'http500':
+                st.http500 -= 1
+            elif mode == 'garbage':
+                st.garbage -= 1
+            delay, on_call = st.delay, st.on_call
+            st.on_call = None
+        if on_call:
+            on_call()
+        if delay:
+            time.sleep(delay)
+        if mode == 'fail':
+            self.connection.close()            # 不回应, 直接断开
+            self.close_connection = True
+            return
+        if mode == 'http500':
+            raw, status = b'Internal Server Error', 500
+        else:
+            raw, status = json.dumps(mock_answer(st, api, form, auth), ensure_ascii=False).encode(), 200
+            if mode == 'garbage':
+                raw = b'<html>not json</html>'
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
 
 
 def ref_groups(points):
@@ -128,7 +268,7 @@ def main():
     srv = tmp + '/token_store.py'
     open(srv, 'w', encoding='utf-8').write(src)
 
-    # 1. 依次打四个补丁
+    # 1. 依次打七个补丁
     def apply(script, first_time):
         before = open(srv, encoding='utf-8').read()
         r = subprocess.run([PY, '-I', os.path.join(HERE, script), srv], capture_output=True)
@@ -146,13 +286,13 @@ def main():
             check(after == before, '  文件内容不变', '')
         return after
 
-    patches = list(ADDED)
+    patches = [p for p in ADDED if not (NO_PROXY and p == 'patch_token_store_proxy.py')]
     for script in patches:
         apply(script, SENTINEL[script] not in src)
     new = open(srv, encoding='utf-8').read()
     for script in patches:                      # 再执行一遍: 幂等
         apply(script, False)
-    check(open(srv, encoding='utf-8').read() == new, '四个补丁重复执行后内容不变', '')
+    check(open(srv, encoding='utf-8').read() == new, '%d 个补丁重复执行后内容不变' % len(patches), '')
 
     # 2. 启动打完补丁的服务(换成临时端口、临时路径、测试密钥)
     dev_file, state_file = tmp + '/devices.json', tmp + '/state.json'
@@ -173,7 +313,7 @@ def main():
             base = svc.base
             k = '?key=' + KEY
             D = base + '/devices'
-            c, b = http('GET', base + '/ping'); check(c == 200 and json.loads(b)['ok'], '/ping', str(c))
+            c, b = http('GET', base + '/ping'); check(c == 200 and json.loads(b)['ok'], '/ping', str(c) if c == 200 else b.decode('utf-8', 'replace')[:160])
             c, b = http('GET', D); check(c == 403, '/devices 无密钥', f'{c} {b.decode()[:40]}')
             c, b = http('GET', D + '?key=wrong'); check(c == 403, '/devices 错密钥', str(c))
             c, b = http('GET', D + k); check(c == 503, '/devices 表尚未生成', f'{c} {b.decode()[:40]}')
@@ -669,9 +809,294 @@ def main():
             c, rel = latest(); check(c == 200 and rel and rel.get('versionCode') == 10, 'App 更新: 服务重启之后发布还在', str(c))
             c, h, b = hget(A + '?key=' + KEY, {'Range': 'bytes=-1000'})
             check(c == 206 and b == data4[-1000:], 'App 更新: 服务重启之后还能下载', f'{c} {len(b)} 字节')
+
+        # ============ 保持连接与代理接口: 换一个新的实例(带模拟的平台、短的缓存时间、短的超时) ============
+        mock = MockServer()
+        threading.Thread(target=mock.serve_forever, daemon=True).start()
+        conf = tmp + '/platform.json'
+        open(conf, 'w', encoding='utf-8').write(json.dumps({'api_base': mock.base + '/'}))
+        log_file = tmp + '/service.log'
+        edits = [('timeout = 65', 'timeout = 3'), ('"/opt/mitm"', '"%s"' % HERE.replace('\\', '/')),
+                 ('PROXY_CACHE_SEC = 10.0', 'PROXY_CACHE_SEC = 2.0'), ('PROXY_TIMEOUT = 10.0', 'PROXY_TIMEOUT = 2.0')]
+        if NO_PROXY:
+            edits = edits[:1]                   # 没有代理接口时, 文件里没有后面这三项
+        run2 = run
+        for a, b in edits:
+            check(run.count(a) == 1, '新补丁的设置在文件里恰好出现一次', a)
+            run2 = run2.replace(a, b)
+
+        def restart2(title, env):
+            nonlocal svc
+            if svc is not None:
+                svc.stop()
+            svc = Service(run2, tmp, env=env, log=log_file)
+            check(svc.up, title, svc.why_down())
+            return svc.base
+
+        def form(**kw):
+            return urllib.parse.urlencode(kw).encode()
+
+        def pj(method, url, body=None):
+            """发一个请求, 返回 (状态码, 解析后的 JSON; 解析不了时是 {"raw": ...})"""
+            c, b = http(method, url, body)
+            try:
+                return c, json.loads(b)
+            except ValueError:
+                return c, {'raw': b.decode('utf-8', 'replace')[:60]}
+
+        base = restart2('代理: 带模拟平台的服务能启动', {'EV_PLATFORM_CONF': conf})
+        k = '?key=' + KEY
+        PC, PQ, PO, PS = (base + p for p in ('/platform/chargingBike.do', '/platform/getChargingBikeByQrCode.do',
+                                             '/platform/getNearDevice.do', '/platform/stats'))
+        U = base + '/update?key=' + KEY
+        http('POST', U, json.dumps({'openId': 'o1', 'authorization': 'a1'}).encode())
+        mock.token = ('o1', 'a1')
+
+        # ---- 保持连接 ----
+        conn = httpclient.HTTPConnection('127.0.0.1', svc.port, timeout=5)
+        sock0 = []
+
+        def keep(method, path, body=None):
+            """在同一条连接上发一个请求(path 是路径, 不是完整 URL)。返回 (状态码, 应答体, Content-Length, Connection 头, 应答的 HTTP 版本);
+            连接已经被对方关掉时状态码是 0"""
+            try:
+                conn.request(method, path, body=body)
+                r = conn.getresponse()
+                data = r.read()
+                if not sock0:
+                    sock0.append(conn.sock)
+                return r.status, data, r.getheader('Content-Length'), r.getheader('Connection'), r.version
+            except (httpclient.HTTPException, OSError) as e:
+                return 0, repr(e).encode(), None, None, None
+
+        seq = [('GET', '/ping', None, 200), ('GET', '/devices', None, 403), ('GET', '/fixes?key=' + KEY, None, 200),
+               ('GET', '/app/latest?key=' + KEY, None, 200), ('GET', '/app/apk?key=' + KEY, None, 200),
+               ('POST', '/fix?key=' + KEY, b'{}', 400),
+               ('POST', '/update?key=' + KEY, json.dumps({'openId': 'o1', 'authorization': 'a1'}).encode(), 200),
+               ('GET', '/token?key=' + KEY, None, 200), ('GET', '/nope', None, 404),
+               ('POST', '/platform/other.do?key=' + KEY, form(a=1), 404),     # 这两种应答没有读请求体
+               ('POST', '/fix', form(gid=G1), 403),                          # (没开放的接口; 没带密钥)
+               ('GET', '/ping', None, 200),
+               ('POST', '/platform/chargingBike.do?key=' + KEY, form(operatorId='100664', GID=G1), 200),
+               ('GET', '/ping', None, 200)]
+        if NO_PROXY:                            # 没有代理接口时去掉那两个请求; 末尾两个请求仍是"没读请求体的 403"和"/ping"
+            seq = [s for s in seq if not s[1].startswith('/platform/')]
+        res = [keep(*s[:3]) for s in seq]
+        def logtail():
+            svc.log.flush()
+            return open(log_file, 'rb').read().decode('utf-8', 'replace')[-700:]
+        check([r[0] for r in res] == [s[3] for s in seq], '保持连接: 同一条连接上连发 %d 个请求, 状态码都对' % len(seq),
+              str([r[0] for r in res]) if [r[0] for r in res] == [s[3] for s in seq] else str([r[0] for r in res]) + '\n' + logtail())
+        check(all(r[2] is not None and int(r[2]) == len(r[1]) for r in res), '保持连接: 每个应答的 Content-Length 和实际长度一致',
+              str([(r[2], len(r[1])) for r in res]))
+        check(all(r[3] is None and r[4] == 11 for r in res), '保持连接: 每个应答都是 HTTP/1.1, 没有要求关闭连接', str([(r[3], r[4]) for r in res]))
+        check(bool(sock0) and conn.sock is sock0[0], '保持连接: %d 个请求用的是同一个套接字, 中间没有重新建连接' % len(seq), '')
+        tail = [r[0] for r in res[-3:]] if not NO_PROXY else [r[0] for r in res[-2:]]
+        check(all(c == 200 for c in tail),
+              '保持连接: 前一个请求没读请求体就应答了(404、403), 下一个请求照常被正确解析(剩余的请求体被读完丢掉)', str([r[0] for r in res[10:]]))
+        time.sleep(3.5)
+        r = keep('GET', '/ping')
+        check(r[0] == 0, '保持连接: 空闲超过 3 秒(测试值, 线上是 65 秒)后服务器关掉连接', r[1].decode('utf-8', 'replace')[:60])
+        conn.close()
+
+        def raw(bytes_sent):
+            """用一个裸套接字发一段字节, 读到对方关连接为止"""
+            s = socket.create_connection(('127.0.0.1', svc.port), timeout=5)
+            s.sendall(bytes_sent)
+            data = b''
+            while True:
+                chunk = s.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+            s.close()
+            return data
+
+        data = raw(b'GET /ping HTTP/1.0\r\n\r\n')
+        check(data.startswith(b'HTTP/1.1 200') and data.endswith(b'}') and b'tokenAge' in data,
+              'HTTP/1.0 的客户端: 照常得到应答, 应答后连接被关掉', data[:40])
+        data = raw(b'POST /fix?key=' + KEY.encode() + b' HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n')
+        check(data.startswith(b'HTTP/1.1 400') and data.endswith(b'}'), '请求体是分块传输的: 照常应答, 应答后连接被关掉', data[:40])
+        data = raw(b'not a request\r\n\r\n')
+        check(data.startswith(b'<!DOCTYPE HTML'), '写坏的请求行(三个词): 标准库按 HTTP/0.9 的规矩只回一段错误正文(不带状态行), 连接被关掉', data[:40])
+        data = raw(b'PUT /ping HTTP/1.1\r\nHost: x\r\n\r\n')
+        check(data.startswith(b'HTTP/1.1 501'), '不支持的方法(PUT): 回 501, 连接被关掉', data[:40])
+
+        if not NO_PROXY:          # 单独部署"保持连接"补丁时线上的文件没有代理接口, 这一段不测
+            # ---- 代理接口: 没开放的接口、密钥、字段 ----
+            c, o = pj('POST', base + '/platform/other.do' + k, form(a=1))
+            check(c == 404 and '没有这个接口' in o.get('msg', ''), '代理: 没有开放的接口回 404', f'{c} {o}')
+            errors = 0        # 到现在为止, 预期回 502 或 503 的请求的个数(/platform/stats 里的 errors 应当等于它)
+
+            def rejected(url, body, want, name, words=''):
+                """发一个预期被拒绝的请求: 核对状态码和原因"""
+                c, o = pj('POST', url, body)
+                check(c == want and o.get('ok') is False and words in o.get('msg', ''), '代理: ' + name, f'{c} {o.get("msg", o)}')
+
+            rejected(PC, form(operatorId='100664', GID=G1), 403, '没带密钥回 403')
+            rejected(PC + '?key=wrong', form(operatorId='100664', GID=G1), 403, '密钥不对回 403')
+            rejected(PC + k, form(operatorId='100664'), 400, '缺 GID 回 400, 说明原因', 'GID')
+            rejected(PC + k, form(operatorId='100664', GID='xyz'), 400, 'GID 不是 16 位回 400', 'GID')
+            rejected(PC + k, form(operatorId='abc', GID=G1), 400, 'operatorId 不是数字回 400', 'operatorId')
+            rejected(PC + k, b'', 400, '请求体是空的回 400', 'operatorId')
+            rejected(PQ + k, form(qrCodeType='url', qrCode=QR), 400, 'qrCodeType 不是 device 回 400', 'qrCodeType')
+            rejected(PQ + k, form(qrCodeType='device', qrCode='12'), 400, 'qrCode 不是 16 位数字回 400', 'qrCode')
+            rejected(PO + k, b'', 400, '概况没有给 gids 回 400', 'gids')
+            rejected(PO + k, form(gids=G1 + ',XYZ'), 400, 'gids 里有不合格的编号回 400', 'gids')
+            rejected(PC + k, b'x' * 5000, 413, '请求体超过 4096 字节回 413', '太大')
+
+            # ---- 代理接口: 正常的查询 ----
+            mock.calls.clear()
+            c, o = pj('POST', PC + k, form(operatorId='100664', GID=G1.lower(), openId='evil', authorization='evil'))
+            api, f, auth = mock.calls[-1] if mock.calls else (None, {}, None)
+            check(c == 200 and o.get('ok') is True and o.get('cached') is None and o['platform'] == STATUS_OK,
+                  '代理: 单桩状态 200, 平台的回答原样放在 platform 里', f'{c} {str(o)[:160]}')
+            check(api == 'chargingBike.do' and f.get('openId') == 'o1' and f.get('GID') == G1 and f.get('operatorId') == '100664'
+                  and str(f.get('timestamp', '')).isdigit() and auth == 'a1' and set(f) == {'openId', 'operatorId', 'GID', 'timestamp'},
+                  '代理: 平台收到的是服务器自己的 openId 和令牌, GID 转成大写, timestamp 由服务器填; App 传的 openId、authorization 没有转发',
+                  str((api, f, auth))[:120])
+            check(isinstance(o.get('tokenAge'), int) and 0 <= o['tokenAge'] <= 5, '代理: tokenAge 是令牌换完到现在的秒数(和 /ping 一样)', str(o.get('tokenAge')))
+            c, o = pj('POST', PQ + k, form(qrCodeType='device', qrCode=QR))
+            check(c == 200 and o['platform'] == {'code': '00', 'msg': '成功', 'data': {'GID': G1, 'operatorId': '100664', 'deviceModel': 'dpc'}}
+                  and mock.calls[-1][0] == 'getChargingBikeByQrCode.do' and set(mock.calls[-1][1]) == {'openId', 'qrCodeType', 'qrCode'}
+                  and mock.calls[-1][2] == 'a1',
+                  '代理: 扫码查设备 200, 回答原样; 平台收到的字段只有 openId、qrCodeType、qrCode', f'{c} {str(o)[:140]} || 平台收到: {mock.calls[-1]}')
+            c, o = pj('POST', PC + k, form(operatorId='100664', GID=G_BAD))
+            check(c == 200 and o['platform']['code'] == '400' and o['platform']['msg'] == '用户不存在或已注销',
+                  '代理: 平台回业务错误码: HTTP 200, 回答原样', str(o.get('platform')))
+
+            # ---- 代理接口: 平台说令牌不能用 ----
+            mock.token = ('o1', 'a2')        # 平台认可的令牌换成了 a2, 令牌服务里还是 a1: 相当于令牌服务里的令牌已经作废
+            mock.calls.clear()
+            c, o = pj('POST', PC + k, form(operatorId='100664', GID=G1))
+            check(c == 200 and o['platform']['code'] == '02' and o['platform']['msg'] == '用户令牌校验失败' and len(mock.calls) == 1,
+                  '代理: 平台说令牌不能用、令牌服务里的令牌没有换: 原样转回, 不重发', str(o.get('platform')))
+            mock.token = ('o1', 'a3')
+            mock.on_call = lambda: http('POST', U, json.dumps({'openId': 'o1', 'authorization': 'a3'}).encode())   # 平台回答的同时, 令牌服务里换进了新令牌
+            mock.calls.clear()
+            c, o = pj('POST', PC + k, form(operatorId='100664', GID=G1))
+            check(c == 200 and o['platform']['code'] == '00' and [x[2] for x in mock.calls] == ['a1', 'a3'],
+                  '代理: 平台说令牌不能用、令牌服务里的令牌这期间换了: 用新令牌重发一次', str([x[2] for x in mock.calls]))
+
+            # ---- 代理接口: 服务器没有问成平台 ----
+            for name, attr in (('平台断开连接', 'fail'), ('平台回 HTTP 500', 'http500'), ('平台回的不是 JSON', 'garbage')):
+                mock.calls.clear()
+                setattr(mock, attr, 1)
+                c, o = pj('POST', PC + k, form(operatorId='100664', GID=G1))
+                check(c == 200 and o['platform']['code'] == '00' and len(mock.calls) == 2 and [x[2] for x in mock.calls] == ['a3', 'a3'],
+                      '代理: 第一次%s: 立刻用同一个令牌重发一次, 第二次成功' % name, str([x[2] for x in mock.calls]))
+            for name, attr, n in (('平台两次都断开连接', 'fail', 2), ('平台两次都回 HTTP 500', 'http500', 2),
+                                  ('平台两次回的都不是 JSON', 'garbage', 2), ('平台两次都不回应(超时)', 'delay', 3.0)):
+                mock.calls.clear()
+                setattr(mock, attr, n)
+                errors += 1
+                c, o = pj('POST', PC + k, form(operatorId='100664', GID=G1))
+                mock.delay = 0.0
+                check(c == 502 and '重试一次' in o.get('msg', '') and len(mock.calls) == 2,
+                      '代理: %s: 502, 原因里写明已经重试过一次' % name, f'{c} {o.get("msg")}')
+
+            # ---- 代理接口: 全校页概况 ----
+            mock.calls.clear()
+            c, o = pj('POST', PO + k, form(gids=G1 + ',' + G2.lower() + ',' + G1))        # 有重复的、有小写的
+            got = o.get('platform', {}).get('data', {}).get('deviceList', [])
+            check(c == 200 and o.get('cached') == 0.0 and [e['GID'] for e in got] == [G1, G2] and o['platform']['code'] == '00'
+                  and o['platform']['msg'] == '查询成功' and o['platform']['data'].get('total') == 5,
+                  '代理: 概况只返回名单里的设备(去重、不分大小写), 平台回答里别的字段原样保留', str(got)[:80])
+            f = mock.calls[0][1]
+            check(mock.calls[0][0] == 'getNearDevice.do' and f['latitudeAndLongitude'] == '116.316,39.960' and f['distance'] == '1500'
+                  and f['offSet'] == '0' and f['pageSize'] == '500' and f['operatorId'] == '100664' and f['openId'] == 'o1'
+                  and str(f.get('timestamp', '')).isdigit() and len(f) == 7,
+                  '代理: 概况向平台查的参数是服务器里写死的那一组(学校中心 1.5 公里), 加上 openId 和 timestamp', str(f))
+            c, o2 = pj('POST', PO + k, form(gids=G3))
+            check(c == 200 and [e['GID'] for e in o2['platform']['data']['deviceList']] == [G3] and 0 <= o2['cached'] <= 2
+                  and len(mock.calls) == 1, '代理: 缓存时间内(测试里 2 秒)再问概况: 不问平台, 用同一份回答, 只返回这次要的设备; cached 是几秒前取的',
+                  f"{o2.get('cached')} 平台被问 {len(mock.calls)} 次")
+            time.sleep(2.2)
+            c, o3 = pj('POST', PO + k, form(gids=G1))
+            check(c == 200 and o3['cached'] == 0.0 and len(mock.calls) == 2, '代理: 过了缓存时间再问: 重新问平台', f"{o3.get('cached')} {len(mock.calls)}")
+            time.sleep(2.2)               # 等缓存过期, 下面的请求才会真的去问平台
+            mock.token = ('o1', 'a9')
+            mock.calls.clear()
+            c, o = pj('POST', PO + k, form(gids=G1))
+            check(c == 200 and o['platform']['code'] == '02' and o.get('cached') is None, '代理: 概况--平台说令牌不能用(令牌没换): 原样转回, 不缓存', str(o))
+            c, o = pj('POST', PO + k, form(gids=G1))
+            check(len(mock.calls) == 2, '代理: 概况--上一次的回答没有被缓存, 这一次又问了平台', str(len(mock.calls)))
+            mock.token = ('o1', 'a3')
+            mock.calls.clear()
+            mock.delay = 0.6
+            results = []
+
+            def one():
+                results.append(pj('POST', PO + k, form(gids=G1))[0])
+
+            ts = [threading.Thread(target=one) for _ in range(5)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+            mock.delay = 0.0
+            check(results == [200] * 5 and len(mock.calls) == 1, '代理: 5 个请求同时问概况, 平台只被问了一次, 5 个都拿到回答', str(results))
+
+            # ---- 代理接口: 服务器自己的问题 ----
+            os.remove(state_file)          # 新实例启动时会从状态文件读回令牌; 这次要的是"还没有令牌", 先删掉它
+            base = restart2('代理: 换一个新实例(令牌服务里还没有令牌)', {'EV_PLATFORM_CONF': conf})
+            PCk = base + '/platform/chargingBike.do' + k
+            errors += 1
+            c, o = pj('POST', PCk, form(operatorId='100664', GID=G1))
+            check(c == 503 and '还没有令牌' in o.get('msg', ''), '代理: 令牌服务里还没有令牌: 503, 说明原因', f'{c} {o}')
+            http('POST', base + '/update?key=' + KEY, json.dumps({'openId': 'o1', 'authorization': 'a3'}).encode())
+            base = restart2('代理: 换一个新实例(平台的接口地址读不到)', {'EV_PLATFORM_CONF': tmp + '/no-such-platform.json'})
+            errors += 1
+            c, o = pj('POST', base + '/platform/chargingBike.do' + k, form(operatorId='100664', GID=G1))
+            check(c == 503 and '平台的接口地址' in o.get('msg', ''), '代理: 服务器读不到平台的接口地址(配置文件不在): 503, 说明原因', f'{c} {o.get("msg")}')
+
+            # ---- 代理接口: 计数、日志、限速(新的实例, 计数从头开始) ----
+            base = restart2('代理: 换一个新实例(查计数和日志)', {'EV_PLATFORM_CONF': conf})
+            k = '?key=' + KEY
+            PC, PO, PS = base + '/platform/chargingBike.do', base + '/platform/getNearDevice.do', base + '/platform/stats'
+            http('POST', base + '/update?key=' + KEY, json.dumps({'openId': 'o1', 'authorization': 'a3'}).encode())
+            http('GET', base + '/ping')
+            mock.calls.clear()
+            for _ in range(3):
+                pj('POST', PC + k, form(operatorId='100664', GID=G1))
+            pj('POST', PO + k, form(gids=G1))
+            pj('POST', PO + k, form(gids=G2))          # 在缓存时间内, 不问平台
+            mock.fail = 2
+            c, o = pj('POST', PC + k, form(operatorId='100664', GID=G1))
+            check(c == 502, '代理: (给计数测试用)平台两次都断开连接, 502', str(c))
+            c, o = pj('GET', PS + k)
+            st = o.get('stats', {})
+            check(c == 200 and st.get('chargingBike.do') == 4 and st.get('getNearDevice.do') == 2
+                  and st.get('platform_calls') == len(mock.calls) == 3 + 1 + 2 and st.get('errors') == 1,
+                  '代理: /platform/stats 的计数: 每个接口的次数、向平台问的次数(等于模拟平台收到的次数)、没问成的次数', str(st))
+            c, o = pj('GET', PS)
+            check(c == 403, '代理: /platform/stats 没带密钥回 403', str(c))
+            svc.stop()                                   # 让日志写盘
+            log = open(log_file, 'rb').read().decode('utf-8', 'replace')
+            check('/platform/' not in log, '代理: 日志里没有代理接口的请求(不记来源地址和时间)', log[-300:] if '/platform/' in log else '')
+            check('GET /token' in log and 'GET /ping' in log, '其他接口照旧逐条记日志', '')
+            check('Request timed out' not in log, '空闲的保持连接被关掉时不记日志', '')
+            svc = Service(run2, tmp, env={'EV_PLATFORM_CONF': conf}, log=log_file)
+            check(svc.up, '代理: 再换一个新实例(查限速)', svc.why_down())
+            base = svc.base          # 新的实例: 到现在为止只收到过启动检查的那 1 个 /ping
+            codes = [pj('POST', base + '/platform/chargingBike.do' + k, form(operatorId='x', GID=G1))[0] for _ in range(60)]
+            with open(svc.err_file, 'rb') as f:
+                err_tail = f.read().decode('utf-8', 'replace')[-400:]
+            check(codes == [400] * 59 + [429], '代理: 限速同样按每个地址每分钟 60 个请求计',
+                  str([i for i, x in enumerate(codes) if x != 400][:5]) + ' ' + str(codes[-3:]) + ('' if 0 not in codes else ' 服务错误输出末尾: ' + err_tail))
+        mock.shutdown()
+        mock.server_close()
     finally:
         if svc is not None:
             svc.stop()
+        errs = ''
+        for n in sorted(os.listdir(tmp)):
+            if n.startswith('err_') and os.path.getsize(os.path.join(tmp, n)):
+                with open(os.path.join(tmp, n), 'rb') as f:
+                    errs += '%s: %s\n' % (n, f.read().decode('utf-8', 'replace')[-300:])
+        check(not errs, '服务运行期间没有异常输出(各个实例的错误输出都是空的)', errs[-600:])
+        # 启动探测以外的每一个请求都应当连得上。失败一次都算不过, 即使别的检查项碰巧没受影响
+        check(not CONN_ERR, '整个过程中没有连不上的请求(共 %d 次失败)' % len(CONN_ERR), '\n'.join(CONN_ERR)[:1500])
         shutil.rmtree(tmp, ignore_errors=True)
     print('FAILED_CASES', bad)
     sys.exit(1 if bad else 0)

@@ -130,15 +130,31 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 
 ## 自己搭的令牌服务给 App 的接口（不是充电平台的）
 地址在 App 的设置里填，形如 `http://主机:端口/?key=密钥`。每个来源地址每分钟最多 60 个请求，所有接口共用。
+从 2026-11-30 起服务支持保持连接（HTTP/1.1，空闲 65 秒后由服务器关掉），同一个服务器的几个请求可以走同一条连接。
 
 | 接口 | 作用 |
 |---|---|
-| `GET /token?key=` | 返回服务器上最新的平台令牌 `{ok, openId, authorization, time}` |
+| `GET /token?key=` | 返回服务器上最新的平台令牌 `{ok, openId, authorization, time}`。给 1.2.x 及更早的 App 用；1.3.0 起 App 不再取令牌 |
 | `GET /devices?key=&gids=G1,G2` | 返回这几台桩在平台登记的位置（来自服务器每 2 小时拉一次的位置表） |
 | `POST /fix?key=` | 上传一条现场记录：请求体 `{gid, lat, lng, acc, name}`（桩编号、纬度、经度、精度米、名字可以不填，坐标是 GCJ-02）。返回这台桩分组后的结果 |
 | `GET /fixes?key=` | 返回每台桩分组后的位置 `{ok, fixes: {桩编号: {n, lat, lng, names, second, others, farM, updated}}}` |
 | `GET /app/latest?key=` | 返回 App 最新发布的版本 `{ok, release: {versionCode, versionName, size, sha256, notes, published, signer, file}}`；还没发布过时 `release` 为 null |
 | `GET /app/apk?key=` | 返回最新发布的安装包(约 18 MB)，支持 `Range` 断点续传(206；起点超出文件回 416) |
+| `POST /platform/chargingBike.do?key=` | App 查单桩实时状态：请求体 `operatorId=…&GID=…`。服务器用自己的令牌去问平台，把平台的回答转回来 |
+| `POST /platform/getChargingBikeByQrCode.do?key=` | App 扫码查设备：请求体 `qrCodeType=device&qrCode=<16 位设备号>` |
+| `POST /platform/getNearDevice.do?key=` | App 取全校页概况：请求体 `gids=<设备编号,逗号分开>`（最多 300 个）。只返回这些设备 |
+| `GET /platform/stats?key=` | 代理接口的计数 `{ok, stats: {接口名: 次数, platform_calls, errors}}`，不含来源地址 |
+
+代理接口（2026-11-30 起部署，1.3.0 的 App 用）的规则：
+- 只开放上面三个只读接口。App 只带业务字段；`openId`、`timestamp` 由服务器填，令牌不经过 App。
+- 应答 `{ok: true, tokenAge, cached, platform}`。只要平台给了回答就是 HTTP 200，平台的 `code` 原样放在 `platform` 里。
+  `cached` 只在概况接口上有值：这次用的平台回答是几秒前取的（刚取的是 0.0）。
+- 错误：400 字段不合格（`msg` 里写哪一个）；403 密钥不对；404 没有这个接口；413 请求体超过 4 KB；
+  503 服务器读不到平台的接口地址，或者还没有令牌；502 没问成平台（原因在 `msg` 里，服务器已经立刻重试过一次）。
+- 服务器向平台问的时候：没问成立刻用同一个令牌再问一次；平台回 `02` 而这期间令牌换了，用新令牌再问一次。各最多一次。
+- 全校页概况：服务器向平台查"学校中心 1.5 公里内"，再只留下 `gids` 里的设备。平台的原样回答最多留 10 秒，期间所有人共用。
+  实测从外面问：第一次 3.5–3.9 秒（平台那个接口慢），10 秒内再问 45 毫秒；单桩实时状态 0.45–0.65 秒。
+- 代理接口不逐条记日志，只计数。平台的接口地址从 `/opt/evcharge/platform.json` 现读（见契约文档第二十二节）。
 
 `/fix` 的检查和分组规则、存储、维护工具见《事故复盘与机制契约.md》第十八节。
 `/app` 两个接口的内容、发布和撤掉的命令见第十九节。
@@ -173,7 +189,7 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 - `mitm/fetch_devices.py` - 服务器定时任务用的位置表拉取脚本（每页请求前重读令牌）
 - `mitm/selftest_fetch_devices.py` - 拉取脚本的本地回归（模拟平台，不联网）
 - `mitm/patch_token_store.py`、`mitm/patch_token_store_gids.py`、`mitm/patch_token_store_fixes.py` - 给服务器上的令牌服务就地加接口（/devices、按编号过滤、/fix 与 /fixes）
-- `mitm/selftest_token_store.py` - 令牌服务的本地回归（四个补丁 + 接口行为，176 项）
+- `mitm/selftest_token_store.py` - 令牌服务的本地回归（七个补丁 + 接口行为，254 项；`--without-proxy` 是不打、不测代理接口的模式，200 项）
 - `mitm/fixes_tool.py` - 在服务器上列出、删除现场记录的桩位置
 - `mitm/deploy_fixes.sh` - 部署 /fix 与 /fixes（不带参数只核对，--run 执行）
 - `mitm/patch_token_store_app.py` - 给令牌服务就地加 /app/latest 与 /app/apk（App 更新）
@@ -182,8 +198,11 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 - `mitm/deploy_app.sh` - 部署 /app 两个接口和发布工具（不带参数只核对，--run 执行）
 - `mitm/vps.py` - 从本机连服务器执行命令、脚本、上传下载
 - `mitm/push_token.py` - 服务器上推送令牌的程序：把新令牌发给令牌服务，再读回来核对（2026-11-25 起"推送成功"以这个核对为准）
-- `mitm/selftest_push.py` - 推送、确认、重试、续期脚本判定的本地回归（63 项，模拟的令牌服务；只能在服务器上跑）
-- `mitm/deploy_push.sh`、`mitm/preflight_push.sh`、`mitm/push_fail_test.sh`、`mitm/watch_next.sh` - 推送改造的部署、部署前检查、受控复现推送失败、等下一次换令牌并看结果
+- `mitm/selftest_push.py` - 推送、确认、重试的本地回归（74 项，模拟的令牌服务）
+- `mitm/watch_next.sh` - 等下一次换令牌并看结果
+- `mitm/patch_token_store_keepalive.py`、`mitm/patch_token_store_nodelay.py`、`mitm/patch_token_store_proxy.py` - 给令牌服务就地打开保持连接、关掉 Nagle、加代理接口
+- `mitm/deploy_proxy.sh` - 分三步部署上面三个补丁（不带参数只核对，`--run` 执行，`--verify` 只验证）
+- `mitm/measure_keepalive.py`、`mitm/measure_proxy.py` - 从本机经公网实测保持连接和代理接口（只读）
 - `mitm/iptables.sh` - 服务器上的防火墙规则脚本（线上叫 `/usr/local/sbin/evcharge-iptables.sh`）：重定向发往平台的连接，并禁止代理程序去连 8080 端口
 - `mitm/deploy_harden.sh`、`mitm/verify_harden.sh`、`mitm/inspect_harden.sh` - 代理程序加固（只监听本机、不许连自己的 8080）的部署、验证、部署前检查
 - `mitm/dump_nearby.sh` - 在服务器上向平台查一次学校周边 1.5 公里内的设备（输出给下一个脚本用）
