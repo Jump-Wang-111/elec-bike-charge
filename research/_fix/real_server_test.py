@@ -125,7 +125,9 @@ if not any(t.startswith('全校充电桩') for t in texts()):
 if drive.tap_part('全校充电桩'):
     ts, el = wait(lambda ts: any(SCHOOL_N in t for t in ts) and not any('正在重试' in t for t in ts), 90)
     line = [t for t in ts if SCHOOL_N in t]
-    check(len(line) > 0 and not any('名单没有' in t for t in ts), '全校页: 显示"%s"(名单是从真实服务器取的), 没有"没有取到/没有更新"的提示' % SCHOOL_N,
+    # 2026-12-02 起服务器按编号补查名单里附近查询没有返回的桩: 顶部不再有"平台没有返回 N 台"
+    check(len(line) > 0 and not any('名单没有' in t for t in ts) and not any('平台没有返回' in t for t in line),
+          '全校页: 显示"%s"(名单是从真实服务器取的), 没有"没有取到/没有更新"和"平台没有返回"的提示' % SCHOOL_N,
           '%.1f 秒 %s' % (el, line[:1]))
     drive.shot('real_school')
     drive.tapdesc('关闭')

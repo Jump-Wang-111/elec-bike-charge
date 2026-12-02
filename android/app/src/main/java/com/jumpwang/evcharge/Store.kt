@@ -98,6 +98,7 @@ class Store(context: Context) {
                     id = o.getLong("id"),
                     name = o.getString("name"),
                     qrDevice = o.getString("qrDevice"),
+                    qrType = o.optString("qrType").ifEmpty { QrCode.TYPE_DEVICE },   // 1.3.2 之前的记录没有这一项: 都是设备码
                     gid = o.optString("gid").ifEmpty { null },
                     operatorId = o.optString("operatorId").ifEmpty { null },
                     deviceName = o.optString("deviceName").ifEmpty { null },
@@ -119,6 +120,7 @@ class Store(context: Context) {
                     put("id", s.id)
                     put("name", s.name)
                     put("qrDevice", s.qrDevice)
+                    put("qrType", s.qrType)
                     put("gid", s.gid ?: "")
                     put("operatorId", s.operatorId ?: "")
                     put("deviceName", s.deviceName ?: "")

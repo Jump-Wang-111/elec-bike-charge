@@ -220,7 +220,7 @@ fun App() {
                 var gid = st.station.gid
                 var op = st.station.operatorId
                 if (gid == null || op == null) {
-                    val (g, o) = Api.deviceByQr(store.relayUrl, st.station.qrDevice, listener)
+                    val (g, o) = Api.deviceByQr(store.relayUrl, st.station.qrDevice, st.station.qrType, listener)
                     gid = g; op = o
                     st.station.gid = g
                     st.station.operatorId = o
@@ -801,12 +801,13 @@ fun App() {
         loadSchoolPiles()          // 换了服务器地址: 名单也按新地址取一次
     }
 
-    if (showAdd) AddStationDialog(store, onDone = { qrcode ->
+    if (showAdd) AddStationDialog(store, onDone = { qr: QrCode ->
         val list = store.loadStations()
         val s = Station(
             id = System.currentTimeMillis(),
-            name = "充电桩${qrcode.takeLast(4)}号",
-            qrDevice = qrcode,
+            name = "充电桩${qr.code.takeLast(4)}号",
+            qrDevice = qr.code,
+            qrType = qr.type,
         )
         list.add(s)
         store.saveStations(list)
@@ -1222,22 +1223,22 @@ fun SettingsDialog(store: Store, onOpenUpdate: () -> Unit, onSave: () -> Unit) {
 
 // ---------- 添加桩弹窗 ----------
 @Composable
-fun AddStationDialog(store: Store, onDone: (String) -> Unit, onDismiss: () -> Unit) {
+fun AddStationDialog(store: Store, onDone: (QrCode) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    var deviceNo by remember { mutableStateOf<String?>(null) }
+    var qr by remember { mutableStateOf<QrCode?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var info by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
 
-    fun afterDecode(q: String?) {
-        deviceNo = q
+    fun afterDecode(q: QrCode?) {
+        qr = q
         error = null
         info = null
         if (q == null) {
             error = "不是充电桩二维码（或未能识别），请选择充电桩面板二维码的照片"
             return
         }
-        val dup = store.loadStations().find { it.qrDevice == q }
+        val dup = store.loadStations().find { it.qrDevice == q.code && it.qrType == q.type }
         if (dup != null) {
             info = "该充电桩已添加过：「${dup.name}」"
         }
@@ -1250,7 +1251,7 @@ fun AddStationDialog(store: Store, onDone: (String) -> Unit, onDismiss: () -> Un
             busy = true
             Thread {
                 val q = try {
-                    QrDecode.decodeDeviceNo(uri) { u ->
+                    QrDecode.decodeQr(uri) { u ->
                         runCatching { context.contentResolver.openInputStream(u) }.getOrNull()
                     }
                 } catch (e: Exception) { null }
@@ -1270,9 +1271,10 @@ fun AddStationDialog(store: Store, onDone: (String) -> Unit, onDismiss: () -> Un
                         ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }) { Text("📷 从相册选择二维码照片") }
                 if (busy) { Spacer(Modifier.height(6.dp)); CircularProgressIndicator(Modifier.size(20.dp)) }
-                deviceNo?.let {
+                qr?.let {
                     Spacer(Modifier.height(6.dp))
-                    Text("识别成功：$it", color = FreeFg, fontWeight = FontWeight.Bold)
+                    Text(if (it.type == QrCode.TYPE_CHANNEL) "识别成功：插口码 ${it.code}（属于一台充电桩）" else "识别成功：设备码 ${it.code}",
+                         color = FreeFg, fontWeight = FontWeight.Bold)
                 }
                 info?.let {
                     Spacer(Modifier.height(6.dp))
@@ -1287,14 +1289,14 @@ fun AddStationDialog(store: Store, onDone: (String) -> Unit, onDismiss: () -> Un
         confirmButton = {
             TextButton(
                 onClick = {
-                    val q = deviceNo ?: return@TextButton
+                    val q = qr ?: return@TextButton
                     busy = true
                     error = null
                     Thread {
                         try {
-                            if (store.relayUrl.isEmpty()) throw IllegalStateException("还没有配置服务器地址，请先在设置里填写")
+                            if (store.relayUrl.isEmpty()) throw IllegalStateException("还没有配置服务器地址，请先在右上角的设置里填写")
                             kotlinx.coroutines.runBlocking {
-                                Api.deviceByQr(store.relayUrl, q)  // 经服务器向平台核实: 设备真实存在
+                                Api.deviceByQr(store.relayUrl, q.code, q.type)  // 经服务器向平台核实: 这个码对应的充电桩真实存在
                             }
                             onDone(q)
                         } catch (e: Exception) {
@@ -1304,7 +1306,7 @@ fun AddStationDialog(store: Store, onDone: (String) -> Unit, onDismiss: () -> Un
                         }
                     }.start()
                 },
-                enabled = deviceNo != null && info == null && !busy,
+                enabled = qr != null && info == null && !busy,
             ) { Text("添加") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },

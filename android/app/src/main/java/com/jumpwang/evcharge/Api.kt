@@ -185,10 +185,14 @@ object Api {
 
     // ---------- 查询平台(经由服务器) ----------
 
-    /** 扫码得到的设备号(16 位) -> (GID, 运营商编号) */
-    suspend fun deviceByQr(baseUrl: String, qrDevice: String, onRetry: RetryListener = NO_RETRY_LISTENER): Pair<String, String> {
+    /**
+     * 扫码得到的码 -> (GID, 运营商编号)。qrType 是 QrCode.TYPE_DEVICE(设备码)或 TYPE_CHANNEL(插口码),
+     * 原样作为 qrCodeType 交给服务器; 两种码平台都回它所属的设备
+     */
+    suspend fun deviceByQr(baseUrl: String, qrDevice: String, qrType: String = QrCode.TYPE_DEVICE,
+                           onRetry: RetryListener = NO_RETRY_LISTENER): Pair<String, String> {
         val body = FormBody.Builder()
-            .add("qrCodeType", "device")
+            .add("qrCodeType", qrType)
             .add("qrCode", qrDevice)
             .build()
         val d = platform(baseUrl, "getChargingBikeByQrCode.do", body, onRetry).optJSONObject("data")

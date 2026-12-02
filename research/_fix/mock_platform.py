@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """本机的模拟充电桩平台(测试用): 本机测试用的令牌服务(research/_fix/test_server.py)的代理接口会来问它。
 只实现 App 用到的三个接口, 回答按 App 的学校名单造(每台 10 个插口, 空闲数按编号轮流)。
+"附近设备"不返回名单里放在默认位置的桩(同真实的平台), 扫码查设备按类型回答(device 或 channel, 见下面的 QR_C)。
 收到的每个请求都记进日志(系统临时目录 evcharge_test_service/mock_platform.log, 一行一个 JSON),
 测试脚本用它核对: 令牌服务有没有带上自己的 openId、令牌、timestamp, 有没有带上 App 不该传的字段。
 
@@ -28,6 +29,14 @@ WORK = os.path.join(tempfile.gettempdir(), 'evcharge_test_service').replace('\\'
 CONTROL = WORK + '/mock_platform.control'
 LOG = WORK + '/mock_platform.log'
 OTHERS = ['AAAA000000000001', 'BBBB000000000002']          # 不在 App 名单里的两台: 服务器应当把它们过滤掉
+DEFAULT_POS = (39.96, 116.316)        # 名单里放在学校中心(默认位置)的桩: 真实的平台上它们登记的坐标不在学校里, "附近设备"不返回它们
+QR_C = '0000000000054473'             # 真实的插口码(2026-12-02 第二食堂 2 号插口): 真实的平台对它回 FFFF000102048259
+QR_C_GID = 'FFFF000102048259'
+
+
+def not_nearby(p):
+    """这台桩在不在"附近设备"的回答里(和真实的平台一样: 放在默认位置的桩不在)"""
+    return (p['lat'], p['lng']) == DEFAULT_POS
 
 
 def piles():
@@ -101,13 +110,20 @@ class H(BaseHTTPRequestHandler):
             self.reply({'code': '02', 'msg': '用户令牌校验失败', 'data': None})
             return
         if api == 'getNearDevice.do':
+            # 放在默认位置的桩不在回答里(同真实的平台): 令牌服务的"补查"会按编号来问它们, 这里 chargingBike.do 照常回答
             devices = [{'GID': p['gid'], 'freeChannel': i % 5, 'allChannel': 10, 'deviceStatus': '离线' if i % 7 == 3 else '在线'}
-                       for i, p in enumerate(piles())]
+                       for i, p in enumerate(piles()) if not not_nearby(p)]
             devices += [{'GID': g, 'freeChannel': 9, 'allChannel': 10, 'deviceStatus': '在线'} for g in OTHERS]
             self.reply({'code': '00', 'msg': '查询成功', 'data': {'deviceList': devices, 'total': len(devices)}})
         elif api == 'getChargingBikeByQrCode.do':
-            gid = 'FFFF' + format(int(form.get('qrCode', '0')) & 0xFFFFFFFFFFFF, '012X')     # 真实的编号是 FFFF 加 12 位
-            self.reply({'code': '00', 'msg': '查询成功', 'data': {'GID': gid, 'deviceModel': 'dpc', 'operatorId': '100664'}})
+            # 和真实的平台一样按类型回答: 设备码(q=, 类型 device)和插口码(c=, 类型 channel)是两套号, 类型不对回"设备未注册"
+            if form.get('qrCodeType') == 'channel' and form.get('qrCode') == QR_C:
+                self.reply({'code': '00', 'msg': '查询成功', 'data': {'GID': QR_C_GID, 'channelNo': '2', 'deviceModel': 'dpc', 'operatorId': '100664'}})
+            elif form.get('qrCodeType') == 'device':
+                gid = 'FFFF' + format(int(form.get('qrCode', '0')) & 0xFFFFFFFFFFFF, '012X')     # 真实的编号是 FFFF 加 12 位
+                self.reply({'code': '00', 'msg': '查询成功', 'data': {'GID': gid, 'deviceModel': 'dpc', 'operatorId': '100664'}})
+            else:
+                self.reply({'code': '400', 'msg': '设备未注册', 'data': None})
         elif api == 'chargingBike.do':
             gid = form.get('GID', '')
             names = {p['gid']: p['name'] for p in piles()}

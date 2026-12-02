@@ -11,7 +11,15 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import java.io.InputStream
 
-/** 从相册图片中识别充电桩二维码，返回16位设备号 */
+/** 二维码里认出来的码: type 是 QrCode.TYPE_DEVICE(设备码)或 TYPE_CHANNEL(插口码); code 是那一串数字 */
+data class QrCode(val type: String, val code: String) {
+    companion object {
+        const val TYPE_DEVICE = "device"      // 整台设备的码: 链接里 q= 后面的; 查的时候 qrCodeType=device
+        const val TYPE_CHANNEL = "channel"    // 单个插口的码: 链接里 c= 后面的; 查的时候 qrCodeType=channel
+    }
+}
+
+/** 从相册图片中识别充电桩二维码, 取出设备码或插口号 */
 object QrDecode {
 
     /** 尝试多种方式解码（原图/缩放/旋转/二值化），返回二维码原始文本 */
@@ -29,9 +37,9 @@ object QrDecode {
         return null
     }
 
-    /** 解码并提取16位设备号 */
-    fun decodeDeviceNo(uri: Uri, resolver: (Uri) -> InputStream?): String? =
-        decodeRaw(uri, resolver)?.let { extractDeviceNo(it) }
+    /** 解码并取出设备码或插口号 */
+    fun decodeQr(uri: Uri, resolver: (Uri) -> InputStream?): QrCode? =
+        decodeRaw(uri, resolver)?.let { extract(it) }
 
     private fun decodeScaled(
         uri: Uri,
@@ -78,12 +86,17 @@ object QrDecode {
         }
     }
 
-    /** 从二维码内容提取设备号；支持完整URL或纯16位数字 */
-    fun extractDeviceNo(content: String): String? {
+    /**
+     * 从二维码内容里取出码。平台的二维码是链接 http://wx.99cda.com/cda-wx/wb.do?w=…&q=<设备号> 或 …&c=<插口号>
+     * (桩上每个插口贴的是 c= 的那种); 两种都指向一台桩, 只是查的时候类型不同。
+     * 不带链接的纯数字只当设备码: 两种码光看数字分不出来
+     */
+    fun extract(content: String): QrCode? {
         val t = content.trim()
-        if (t.matches(Regex("^0?4\\d{14,15}$"))) return t
+        if (t.matches(Regex("^0?4\\d{14,15}$"))) return QrCode(QrCode.TYPE_DEVICE, t)
         if (!t.contains("wb.do")) return null
-        val m = Regex("[?&]q=(\\d{12,20})").find(t) ?: return null
-        return m.groupValues[1]
+        Regex("[?&]q=(\\d{12,20})").find(t)?.let { return QrCode(QrCode.TYPE_DEVICE, it.groupValues[1]) }
+        Regex("[?&]c=(\\d{12,20})").find(t)?.let { return QrCode(QrCode.TYPE_CHANNEL, it.groupValues[1]) }
+        return null
     }
 }

@@ -4,7 +4,8 @@ package com.jumpwang.evcharge
 data class Station(
     val id: Long,
     var name: String,          // 显示名（自动取平台场地名，用户可改名）
-    val qrDevice: String,      // 二维码里的16位设备号
+    val qrDevice: String,      // 二维码里的那串数字：设备码或插口号（见 qrType）
+    val qrType: String = QrCode.TYPE_DEVICE,   // 二维码是设备码(device, 链接里 q=)还是插口码(channel, 链接里 c=); 从全校名单加的桩没有码, 用默认值
     var gid: String? = null,   // 平台GID (FFFF开头)
     var operatorId: String? = null,
     var deviceName: String? = null,

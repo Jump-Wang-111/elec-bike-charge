@@ -32,6 +32,8 @@ WORK = os.path.join(tempfile.gettempdir(), 'evcharge_test_service').replace('\\'
 RELAY = 'http://10.0.2.2:18735/?key=selftest-key-0123456789'
 LIST = json.load(open(os.path.join(ROOT, 'research', 'school_piles.json'), encoding='utf-8'))     # 全校名单: 仓库里的正本(测试服务启动时抄到运行目录)
 N_PILES = len(LIST)                 # 1.3.1 起名单在服务器上维护, 全校页的台数就是它的长度
+# 名单里放在默认位置(学校中心)的桩: 模拟平台的"附近设备"不返回它们(同真实的平台), 令牌服务每次向平台重新问概况之后按编号各补查 1 次
+N_BYID = sum(1 for p in LIST if (p['lat'], p['lng']) == (39.96, 116.316))
 SCHOOL_N = '共 %d 台' % N_PILES
 LIST_FILE = WORK + '/school_piles.json'      # 测试服务读的名单文件(改它 = 服务器上换了名单)
 # 装的应当是哪个版本: 从 build.gradle.kts 里读, 不在这里另写一份
@@ -465,7 +467,8 @@ def s_502():
     a = actions(since(PLOG, m), OVERVIEW)
     check([x[1] for x in a] == ['502'] * 3 + ['200'], 'App 收到 502、502、502, 第 4 次 200: 看到 502 才重试', str(a))
     ml = since(MLOG, mm)
-    check(len(ml) == 7, '模拟平台收到 7 个请求: 每个 502 背后是服务器立刻重试过一次(2 个), 最后成功 1 个', str(len(ml)))
+    # 3 个 502 各 2 次(服务器立刻重试过一次) + 最后成功 1 次 = 7; 成功之后服务器对名单里附近查询没有的桩按编号各补查 1 次
+    check(len(ml) == 7 + N_BYID, '模拟平台收到 7 个请求: 每个 502 背后是服务器立刻重试过一次(2 个), 最后成功 1 个; 之后补查 %d 次' % N_BYID, str(len(ml)))
     if not ok:
         shot('502')
     ensure_home()

@@ -144,9 +144,9 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 | `GET /app/latest?key=` | 返回 App 最新发布的版本 `{ok, release: {versionCode, versionName, size, sha256, notes, published, signer, file}}`；还没发布过时 `release` 为 null |
 | `GET /app/apk?key=` | 返回最新发布的安装包(约 18 MB)，支持 `Range` 断点续传(206；起点超出文件回 416) |
 | `POST /platform/chargingBike.do?key=` | App 查单桩实时状态：请求体 `operatorId=…&GID=…`。服务器用自己的令牌去问平台，把平台的回答转回来 |
-| `POST /platform/getChargingBikeByQrCode.do?key=` | App 扫码查设备：请求体 `qrCodeType=device&qrCode=<16 位设备号>` |
-| `POST /platform/getNearDevice.do?key=` | App 取全校页概况：请求体 `gids=<设备编号,逗号分开>`（最多 300 个）。只返回这些设备 |
-| `GET /platform/stats?key=` | 代理接口的计数 `{ok, stats: {接口名: 次数, platform_calls, errors}}`，不含来源地址 |
+| `POST /platform/getChargingBikeByQrCode.do?key=` | App 扫码查设备：请求体 `qrCodeType=device&qrCode=<16 位设备号>`，或者 `qrCodeType=channel&qrCode=<16 位插口号>`（2026-12-02 起；桩上每个插口贴的二维码是后一种）。两种都回它所属的设备 |
+| `POST /platform/getNearDevice.do?key=` | App 取全校页概况：请求体 `gids=<设备编号,逗号分开>`（最多 300 个）。只返回这些设备；名单上有而平台的"附近设备"没有返回的，由服务器按编号补查并进来（2026-12-02 起，带 `byId: true`） |
+| `GET /platform/stats?key=` | 代理接口的计数 `{ok, stats: {接口名: 次数, platform_calls, errors, byid_calls, byid_failed}}`，不含来源地址 |
 | `GET /piles?key=` | 返回全校充电桩的名单 `{ok, version, count, piles: [{gid, name, lat, lng, address}]}`（1.3.1 起的 App 用，名单在服务器上维护） |
 
 全校名单接口（2026-12-02 起部署，1.3.1 的 App 用）的规则：
@@ -167,6 +167,14 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 - 服务器向平台问的时候：没问成立刻用同一个令牌再问一次；平台回 `02` 而这期间令牌换了，用新令牌再问一次。各最多一次。
 - 全校页概况：服务器向平台查"学校中心 1.5 公里内"，再只留下 `gids` 里的设备。平台的原样回答最多留 10 秒，期间所有人共用。
   实测从外面问：第一次 3.5–3.9 秒（平台那个接口慢），10 秒内再问 45 毫秒；单桩实时状态 0.45–0.65 秒。
+- **概况补查**（2026-12-02 起，`mitm/patch_token_store_byid.py`）：平台的"附近设备"按设备登记的坐标筛选，坐标登记错了或没登记的设备不在回答里。
+  每次概况向平台重新问的时候，服务器对"名单上有、回答里没有"的编号逐台调单桩状态接口（同时问），换算成和附近设备一样的几项并进回答：
+  `GID`、`deviceName`、`allChannel`、`freeChannel`、`deviceStatus`，另带 `byId: true`。空闲数只数状态是 `I`（空闲）的插口
+  （2026-12-02 用 47 台在线的设备和平台自己的 `freeChannel` 逐台对过）；平台说"设备处于离线状态"的记为离线、没有插口数；
+  别的回答和没问成的这一次不并进去（只计数 `byid_failed`），不拿旧的数字顶替。只返回汇总数，平台回答里的插口明细和用户编号不转给 App。
+  单桩状态接口要带运营商编号，固定用 100664；一次最多补查 20 台；名单读不出来时不补查。补查的结果和附近的回答一起缓存 10 秒。
+  实测从外面问：56 台（其中补查 4 台）第一次 3.4–4.3 秒，10 秒内再问 51–135 毫秒。
+- 扫码查设备的 `qrCodeType` 只认小写的 `device`、`channel`，别的回 400。
 - 代理接口不逐条记日志，只计数。平台的接口地址从 `/opt/evcharge/platform.json` 现读（见契约文档第二十二节）。
 
 `/fix` 的检查和分组规则、存储、维护工具见《事故复盘与机制契约.md》第十八节。
@@ -202,7 +210,7 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 - `mitm/fetch_devices.py` - 服务器定时任务用的位置表拉取脚本（每页请求前重读令牌）
 - `mitm/selftest_fetch_devices.py` - 拉取脚本的本地回归（模拟平台，不联网）
 - `mitm/patch_token_store.py`、`mitm/patch_token_store_gids.py`、`mitm/patch_token_store_fixes.py` - 给服务器上的令牌服务就地加接口（/devices、按编号过滤、/fix 与 /fixes）
-- `mitm/selftest_token_store.py` - 令牌服务的本地回归（八个补丁 + 接口行为，291 项；`--without-proxy` 是不打、不测代理接口和名单接口的模式，200 项）
+- `mitm/selftest_token_store.py` - 令牌服务的本地回归（九个补丁 + 接口行为，318 项；`--without-proxy` 是不打、不测代理接口、名单接口和补查的模式，200 项）
 - `mitm/fixes_tool.py` - 在服务器上列出、删除现场记录的桩位置
 - `mitm/deploy_fixes.sh` - 部署 /fix 与 /fixes（不带参数只核对，--run 执行）
 - `mitm/patch_token_store_app.py` - 给令牌服务就地加 /app/latest 与 /app/apk（App 更新）
@@ -214,14 +222,16 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 - `mitm/selftest_push.py` - 推送、确认、重试的本地回归（74 项，模拟的令牌服务）
 - `mitm/watch_next.sh` - 等下一次换令牌并看结果
 - `mitm/patch_token_store_keepalive.py`、`mitm/patch_token_store_nodelay.py`、`mitm/patch_token_store_proxy.py` - 给令牌服务就地打开保持连接、关掉 Nagle、加代理接口
-- `mitm/deploy_proxy.sh` - 分步部署上面三个补丁和下面的名单接口补丁（`keepalive|nodelay|proxy|piles`；不带参数只核对，`--run` 执行，`--verify` 只验证）
+- `mitm/deploy_proxy.sh` - 分步部署上面三个补丁和下面的名单接口、补查两个补丁（`keepalive|nodelay|proxy|piles|byid`；不带参数只核对，`--run` 执行，`--verify` 只验证）
 - `mitm/patch_token_store_piles.py`、`mitm/piles_rules.py` - 给令牌服务就地加全校名单接口 `GET /piles`；名单的规则（服务、发布工具、自检共用，装在 /opt/mitm）
 - `mitm/publish_piles.py` - 把 `research/school_piles.json` 发布到服务器（本机核对、和服务器上现在的名单比较、上传后服务器再核对、原子替换、验证；不带 `--run` 只核对）
+- `mitm/patch_token_store_byid.py` - 给令牌服务加概况补查（名单上有、附近查询没有返回的设备按编号逐台查并进概况）和扫码接口接受插口码；要在名单补丁之后装
 - `mitm/measure_keepalive.py`、`mitm/measure_proxy.py` - 从本机经公网实测保持连接和代理接口（只读）
-- `_fix/test_server.py` - 本机的测试用令牌服务：打全部八个补丁，同一个进程里带一个模拟的充电桩平台（`mock_platform.py`）
+- `_fix/test_server.py` - 本机的测试用令牌服务：打全部九个补丁，同一个进程里带一个模拟的充电桩平台（`mock_platform.py`）
 - `_fix/mock_platform.py` - 模拟的充电桩平台：只实现 App 用到的三个接口，可以按控制文件制造故障，记录收到的每个请求
 - `_fix/fault_proxy.py` - 夹在模拟器和测试服务之间的转发器，按控制文件让请求失败（502/503/504/429、断开、挂着不回、截断、拒绝连接）
 - `_fix/retry_test.py` - 在模拟器上验证 App 的查询经由服务器、重试规则和全校名单（15 个场景）
+- `_fix/qr_test.py`、`_fix/qr_images.py` - 在模拟器上走一遍"从相册选二维码照片添加充电桩"：设备码、插口码、重复添加、平台不认识、不是充电桩的二维码、启动时解析、旧格式的记录（8 个用例）；测试图片由 `qr_images.py` 生成；`_fix/real_scan_test.py` 对真实服务器用真实照片走一遍添加
 - `_fix/real_server_test.py` - 在模拟器上对真实服务器做端到端测试（只读）
 - `_fix/real_update_test.py` - 在模拟器上走一遍 App 内更新（装旧版，经真实服务器下载安装包装成新版）
 - `mitm/iptables.sh` - 服务器上的防火墙规则脚本（线上叫 `/usr/local/sbin/evcharge-iptables.sh`）：重定向发往平台的连接，并禁止代理程序去连 8080 端口
