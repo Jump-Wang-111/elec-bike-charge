@@ -13,6 +13,9 @@
 - 二维码格式: `http://wx.99cda.com/cda-wx/wb.do?w=gh_9221e49e6f4a&q=<16位设备号>`
   - `w` = 公众号原始ID（wxecf1092ada6e3515）
   - `q` = 设备号（如 0400000000013703）
+  - **`c=<16位插口号>`** = 单个插口的码，桩上每个插口贴一个（2026-12-02 实测）。小程序包里 `parseWbDoParams`：`q` → `qrCodeType=device`，
+    `c` → `qrCodeType=channel`，都调 `getChargingBikeByQrCode.do`，回答里都有 `GID`、`operatorId`（插口码还带 `channelNo`）。
+    按 `device` 去查插口码，平台回 400"设备未注册"。App 和令牌服务的代理接口 2026-12-02 时只认 `q=`。
   - 扫码流程: wb.do → 微信OAuth静默授权 → H5(chargingBike.do) → 拉起小程序
 
 ## 鉴权
