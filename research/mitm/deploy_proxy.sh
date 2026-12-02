@@ -1,11 +1,13 @@
 #!/bin/bash
-# 部署"App 经由令牌服务查询平台"的三个补丁, 分三步部署(2026-11-30):
+# 部署"App 经由令牌服务查询平台"的补丁, 分步部署(2026-11-30):
 #   keepalive  给令牌服务(/opt/evcharge/token_store.py)打开保持连接(patch_token_store_keepalive.py)
 #   nodelay    关掉 Nagle(patch_token_store_nodelay.py, 只加一行): 保持连接上线后公网实测, 每个应答的正文要等 75 毫秒才发得出
 #   proxy      增加代理接口 POST /platform/<接口名> 和 GET /platform/stats(patch_token_store_proxy.py)
+#   piles      增加"全校充电桩的名单"接口 GET /piles(2026-12-02, patch_token_store_piles.py + 辅助文件 piles_rules.py):
+#              名单改为在服务器上维护, 文件用 publish_piles.py 发布, 可以在这一步之前或之后发
 # 分步的原因: 保持连接能不能穿过公网网关, 事先没有实测过。先只装保持连接, 从外面实测通过之后再装后面的;
 # 某一步实测不通过就只回退那一步(回退命令在部署结束时会打印)。
-# 新文件先上传到 /opt/mitm/_staging: 这一步的补丁脚本和 selftest_token_store.py。顺序:
+# 新文件先上传到 /opt/mitm/_staging: 这一步的补丁脚本和 selftest_token_store.py(piles 这一步还有 piles_rules.py)。顺序:
 #   核对暂存文件 -> 在线上文件的副本上打补丁并跑自检 -> 【不带 --run 到此为止】
 #   -> 等安全窗口 -> 装辅助脚本 -> 给正式文件打补丁(自动留备份) -> 重启令牌服务并检查, 不正常就自动回滚
 #   -> 在服务器本机验证接口。任何一步失败都停在原地。幂等: 线上已经有这一步的内容时不做修改。
@@ -13,19 +15,22 @@
 # 用法: bash deploy_proxy.sh keepalive           只核对条件, 不做修改
 #       bash deploy_proxy.sh <步骤> --verify     这一步已经装好, 只在服务器本机再验证一遍
 #       bash deploy_proxy.sh keepalive --run     执行
-#       bash deploy_proxy.sh nodelay|proxy       后两步, 同上
+#       bash deploy_proxy.sh nodelay|proxy|piles 后面几步, 同上
 set -u
 MODE="${1:-}"
 STG=/opt/mitm/_staging
 LIVE=/opt/evcharge/token_store.py
 STATE=/opt/mitm/data/last_token.json
+PILES_LIVE=/opt/evcharge/school_piles.json
 case "$MODE" in
   keepalive) PATCH=patch_token_store_keepalive.py; MARK='protocol_version = "HTTP/1.1"'; EXTRA=""; SELFTEST_ARGS="--without-proxy" ;;
   nodelay)   PATCH=patch_token_store_nodelay.py;   MARK='disable_nagle_algorithm = True'; EXTRA=" patch_token_store_keepalive.py"; SELFTEST_ARGS="--without-proxy" ;;
   proxy)     PATCH=patch_token_store_proxy.py;     MARK='_proxy_handle'; EXTRA=" patch_token_store_keepalive.py patch_token_store_nodelay.py"; SELFTEST_ARGS="" ;;
-  *) echo "用法: bash deploy_proxy.sh keepalive|nodelay|proxy [--run]"; exit 1 ;;
+  piles)     PATCH=patch_token_store_piles.py;     MARK='PILES_FILE'; EXTRA=" patch_token_store_keepalive.py patch_token_store_nodelay.py patch_token_store_proxy.py"; SELFTEST_ARGS="" ;;
+  *) echo "用法: bash deploy_proxy.sh keepalive|nodelay|proxy|piles [--run]"; exit 1 ;;
 esac
 FILES="$PATCH selftest_token_store.py"
+[ "$MODE" = piles ] && FILES="$FILES piles_rules.py"      # 名单的规则文件: 自检要用, 也装到 /opt/mitm
 
 age() { python3 -c "import json,time; print(int(time.time()-json.load(open('$STATE'))['ts']/1000))"; }
 # 令牌服务能用 = 能应答 ping, 且令牌接口返回 ok
@@ -46,9 +51,13 @@ K=$(sed -n 's/^ACCESS_KEY = "\([0-9a-f]*\)".*/\1/p' "$LIVE")
 
 # 在服务器本机验证这一步装的内容。代理接口的计数按前后差值核对, 所以重复验证也不会误报
 verify() {
-MODE="$MODE" K="$K" python3 -I - <<'PY'
+RULES_SHA=""
+[ "$MODE" = piles ] && [ -f "$STG/piles_rules.py" ] && RULES_SHA=$(sha256sum "$STG/piles_rules.py" | cut -d' ' -f1)
+MODE="$MODE" K="$K" PILES_LIVE="$PILES_LIVE" RULES_SHA="$RULES_SHA" python3 -I - <<'PY'
+import hashlib
 import http.client, json, os, socket, sys, time, urllib.error, urllib.parse, urllib.request
 K, MODE = os.environ['K'], os.environ['MODE']
+PILES_LIVE = os.environ['PILES_LIVE']
 bad = 0
 
 
@@ -99,7 +108,7 @@ if MODE in ('keepalive', 'nodelay'):
     check(data.startswith(b'HTTP/1.1 200') and data.endswith(b'}'), 'HTTP/1.0 的客户端(现在的 App): 照常得到应答, 应答后连接被关掉', data[:24])
     c_, b = call('/fixes' + k); check(c_ == 200 and json.loads(b).get('ok'), 'GET /fixes 照常', str(c_))
     c_, b = call('/app/latest' + k); check(c_ == 200 and json.loads(b).get('ok'), 'GET /app/latest 照常', str(c_))
-else:
+elif MODE == 'proxy':
     # 三个接口各用学校名单里真实的编号问一次平台(5 号教学楼的 1、2、3 号机)。
     # 计数从验证之前的值算起: 没出过的错在计数里没有这个键, 按 0 算
     before = json.loads(call('/platform/stats' + k)[1]).get('stats', {})
@@ -139,12 +148,46 @@ else:
     for path in ('/fixes', '/devices?gids=' + G1, '/app/latest'):
         c_, b = call(path + ('&' if '?' in path else '?') + 'key=' + K); o = json.loads(b)
         check(c_ == 200 and o.get('ok') is not False, 'GET ' + path.split('?')[0] + ' 照常', str(c_))
+else:
+    # 全校充电桩的名单 GET /piles。名单文件发不发过都可以: 发过就核对内容, 没发过就核对 503 和原因
+    PL = '/piles'
+    c_, b = call(PL); check(c_ == 403, 'GET /piles 没带密钥: 403', str(c_))
+    c_, b = call(PL + '?key=wrong'); check(c_ == 403, 'GET /piles 错密钥: 403', str(c_))
+    rules = open('/opt/mitm/piles_rules.py', 'rb').read()
+    if os.environ.get('RULES_SHA'):
+        check(hashlib.sha256(rules).hexdigest() == os.environ['RULES_SHA'], '/opt/mitm/piles_rules.py 和暂存的是同一个文件', '')
+    c_, b = call(PL + k); o = json.loads(b)
+    if os.path.exists(PILES_LIVE):
+        raw = open(PILES_LIVE, 'rb').read()
+        check(c_ == 200 and o.get('ok') is True and o.get('count') == len(o.get('piles') or []) and o.get('version') == hashlib.sha256(raw).hexdigest(),
+              'GET /piles: 200, 版本就是名单文件内容的 SHA-256', '%d %s 台 版本 %s' % (c_, o.get('count'), str(o.get('version'))[:16]))
+        conn = http.client.HTTPConnection('127.0.0.1', 8734, timeout=10)
+        conn.request('GET', PL + k); r = conn.getresponse(); etag = r.getheader('ETag'); r.read()
+        conn.request('GET', PL + k, headers={'If-None-Match': etag}); r2 = conn.getresponse(); body = r2.read()
+        conn.request('GET', '/ping'); r3 = conn.getresponse(); r3.read()
+        conn.close()
+        check(r.status == 200 and etag == '"%s"' % o.get('version'), '200 的应答头里有 ETag(版本)', str(etag))
+        check(r2.status == 304 and body == b'' and r3.status == 200, '带着一样的 If-None-Match 回 304、没有正文, 连接还能用', '%d %d 字节 然后 %d' % (r2.status, len(body), r3.status))
+    else:
+        check(c_ == 503 and o.get('ok') is False and 'school_piles.json' in o.get('msg', ''),
+              'GET /piles: 名单文件还没有发布, 回 503 并写明是哪个文件', '%d %s' % (c_, str(o.get('msg'))[:80]))
+        print('  信息  名单文件还没有发布: 用 python -I research/mitm/publish_piles.py research/school_piles.json --run 发布')
+    # 这一步动了 do_GET 和 log_request: 别的接口照常
+    for path in ('/fixes', '/devices?gids=' + 'FFFF000102116557', '/app/latest'):
+        c_, b = call(path + ('&' if '?' in path else '?') + 'key=' + K); o = json.loads(b)
+        check(c_ == 200 and o.get('ok') is not False, 'GET ' + path.split('?')[0] + ' 照常', str(c_))
+    c_, b = post('/platform/chargingBike.do?key=' + K, operatorId='100664', GID='FFFF000102116557'); o = json.loads(b)
+    check(c_ == 200 and o.get('ok') and o['platform'].get('code') == '00', '代理接口照常(单桩实时状态)', '%d %s' % (c_, o.get('platform', {}).get('code')))
 sys.exit(1 if bad else 0)
 PY
   [ $? -eq 0 ] || stop "接口验证有没有通过的项(见上)"
   N=$(journalctl -u token_store --since "$SINCE" --no-pager -o cat | grep -c 'Traceback')
   [ "$N" = 0 ] || stop "日志里(自 $SINCE)有 $N 处 Traceback: journalctl -u token_store --since '$SINCE'"
-  if [ "$MODE" = proxy ]; then
+  if [ "$MODE" = piles ]; then
+    N=$(journalctl -u token_store --since "$SINCE" --no-pager -o cat | grep -c '/piles')
+    [ "$N" = 0 ] || stop "日志里(自 $SINCE)有 $N 行名单接口的请求(名单接口不应当逐条记日志)"
+    echo "日志(自 $SINCE)里没有名单接口的请求, 也没有 Traceback"
+  elif [ "$MODE" = proxy ]; then
     N=$(journalctl -u token_store --since "$SINCE" --no-pager -o cat | grep -c '/platform/')
     [ "$N" = 0 ] || stop "日志里(自 $SINCE)有 $N 行代理接口的请求(代理接口不应当逐条记日志)"
     echo "日志(自 $SINCE)里没有代理接口的请求, 也没有 Traceback"
@@ -155,7 +198,7 @@ PY
 
 finish() {
   BAK=$(ls "$LIVE".bak-* | sort | tail -1)
-  echo "-- 文件:"; stat -c '   %U:%G %a %s 字节 %n' "/opt/mitm/$PATCH" /opt/mitm/selftest_token_store.py "$LIVE" 2>&1
+  echo "-- 文件:"; stat -c '   %U:%G %a %s 字节 %n' "/opt/mitm/$PATCH" /opt/mitm/selftest_token_store.py "$LIVE"$([ "$MODE" = piles ] && echo " /opt/mitm/piles_rules.py $PILES_LIVE") 2>&1
   echo "-- 各个服务:"; for u in token_store evcharge-mitm evcharge-wechat evcharge-renew.timer evcharge-devices.timer; do printf '   %-22s %s\n' "$u" "$(systemctl is-active $u)"; done
   echo "完成 $(date -u +%T)"
   echo "回滚到装这一步之前(挑两次换令牌之间做; 之后要是又装了别的补丁, 这条命令会把它们一起退掉):"
@@ -176,6 +219,7 @@ fi
 echo "== 0. 部署前 $(date -u +%T): 这一步装 $PATCH"
 echo "token_store: $(systemctl is-active token_store)  健康=$(healthy && echo yes || echo NO)"
 [ -f "$STG/$PATCH" ] && [ -f "$STG/selftest_token_store.py" ] || stop "暂存目录里没有 $PATCH 或 selftest_token_store.py"
+[ "$MODE" != piles ] || [ -f "$STG/piles_rules.py" ] || stop "暂存目录里没有 piles_rules.py(名单补丁要用它)"
 cd "$STG" || stop "进不了暂存目录"
 sed -i 's/\r$//' $FILES
 python3 -m py_compile $FILES || stop "暂存文件语法检查失败"
@@ -186,6 +230,9 @@ if grep -q "$MARK" "$LIVE"; then ALREADY=yes; echo "线上文件已经带有这�
 if [ "$MODE" = nodelay ] || [ "$MODE" = proxy ]; then
   grep -q 'protocol_version = "HTTP/1.1"' "$LIVE" || stop "线上文件没有保持连接补丁: 这一步要在它之后装"
 fi
+if [ "$MODE" = piles ]; then
+  grep -q '_proxy_handle' "$LIVE" || stop "线上文件没有代理接口补丁: 名单补丁要用它的 PROXY_DIR 找规则文件, 这一步要在它之后装"
+fi
 if [ "$MODE" = proxy ]; then
   grep -q 'disable_nagle_algorithm = True' "$LIVE" || stop "线上文件没有关掉 Nagle 的那一行(之前回退过)。这种情况下的自检还没准备, 先不装代理接口"
   [ -f /opt/mitm/platform_addr.py ] && [ -f /opt/evcharge/platform.json ] || stop "服务器上缺 /opt/mitm/platform_addr.py 或 /opt/evcharge/platform.json(代理接口要用)"
@@ -193,7 +240,8 @@ if [ "$MODE" = proxy ]; then
   echo "平台的接口地址: $BASE"
 fi
 # 自检要用前几个补丁脚本(验证重复执行是幂等的)和维护工具: 它们已经装在 /opt/mitm, 复制一份到暂存目录
-for f in patch_token_store.py patch_token_store_gids.py patch_token_store_fixes.py patch_token_store_app.py fixes_tool.py app_release.py platform_addr.py$EXTRA; do
+RULES_FILE=""; [ "$MODE" != piles ] && [ -f /opt/mitm/piles_rules.py ] && RULES_FILE=" piles_rules.py"     # 装过名单补丁之后自检要用它
+for f in patch_token_store.py patch_token_store_gids.py patch_token_store_fixes.py patch_token_store_app.py fixes_tool.py app_release.py platform_addr.py$EXTRA$RULES_FILE; do
   [ -f "/opt/mitm/$f" ] || stop "服务器上缺 /opt/mitm/$f, 自检要用它"
   cp -p "/opt/mitm/$f" "$STG/$f" || stop "复制 $f 失败"
 done

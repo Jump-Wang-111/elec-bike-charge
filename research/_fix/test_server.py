@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""本机的测试用令牌服务: 用七个补丁把令牌服务打成一份可运行的版本, 在本机前台运行(端口 18734, 测试密钥),
+"""本机的测试用令牌服务: 用八个补丁把令牌服务打成一份可运行的版本, 在本机前台运行(端口 18734, 测试密钥),
 并在同一个进程里带上一个模拟的充电桩平台(research/_fix/mock_platform.py, 端口 18736)。
 模拟器里的 App 把服务器地址设成 http://10.0.2.2:18734/?key=selftest-key-0123456789 之后, 它的查询和上传都落在这个服务上,
 不会碰真实服务器, 也不会碰真实的平台: App 的查询经这个服务的代理接口转到模拟的平台。
@@ -29,7 +29,8 @@ MOCK_PORT = 18736
 TEST_KEY = 'selftest-key-0123456789'
 WORK = os.path.join(tempfile.gettempdir(), 'evcharge_test_service').replace('\\', '/')
 PATCHES = ('patch_token_store.py', 'patch_token_store_gids.py', 'patch_token_store_fixes.py', 'patch_token_store_app.py',
-           'patch_token_store_keepalive.py', 'patch_token_store_nodelay.py', 'patch_token_store_proxy.py')
+           'patch_token_store_keepalive.py', 'patch_token_store_nodelay.py', 'patch_token_store_proxy.py', 'patch_token_store_piles.py')
+LIST = os.path.join(ROOT, 'research', 'school_piles.json')        # 全校名单: 仓库里的正本, 启动时抄一份到运行目录
 DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))     # 一律直连, 不看代理设置
 
 
@@ -63,6 +64,9 @@ def main():
             else:
                 os.remove(p)
         print('已清掉之前的记录')
+    # 全校名单接口读的文件: 启动时抄一份仓库里的正本(测试要换名单就改运行目录里这一份)
+    shutil.copyfile(LIST, os.path.join(WORK, 'school_piles.json'))
+    print('全校名单: %d 台(抄自 %s)' % (len(json.load(open(LIST, encoding='utf-8'))), LIST))
     src = os.path.join(MITM, '_server_token_store.py')
     if not os.path.exists(src):
         print('没有 %s: 它不入库, 只在原作者的电脑上有一份' % src)
@@ -88,7 +92,8 @@ def main():
     open(conf, 'w', encoding='utf-8').write(json.dumps({'api_base': 'http://127.0.0.1:%d/' % MOCK_PORT}))
     for a, b in (('"/opt/mitm/data/devices.json"', WORK + '/devices.json'), ('"/opt/evcharge/token.json"', WORK + '/state.json'),
                  ('"/opt/evcharge/fixes.json"', WORK + '/fixes.json'), ('"/opt/evcharge/fixes.lock"', WORK + '/fixes.lock'),
-                 ('"/opt/evcharge/app"', WORK + '/app'), ('"/opt/mitm"', MITM)):
+                 ('"/opt/evcharge/app"', WORK + '/app'), ('"/opt/evcharge/school_piles.json"', WORK + '/school_piles.json'),
+                 ('"/opt/mitm"', MITM)):
         if s.count(a) != 1:
             print('补丁之后的文件里 %s 出现了 %d 次(应当 1 次)' % (a, s.count(a)))
             return 2

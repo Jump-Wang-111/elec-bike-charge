@@ -22,7 +22,7 @@ def hav(a, b):
     return 2*R*math.asin(math.sqrt(h))
 def fmt(m):
     return '%d 米' % round(m) if m < 1000 else '%.1f 公里' % (m/1000)
-piles = json.load(open(os.path.join(ROOT, 'android', 'app', 'src', 'main', 'assets', 'school_piles.json'), encoding='utf-8'))
+piles = json.load(open(os.path.join(ROOT, 'research', 'school_piles.json'), encoding='utf-8'))
 HOME = [('理工大学研究生2号公寓楼北侧西部设备二', 39.955753, 116.30991),
         ('理工大学求是楼南侧', 39.959774, 116.31928),
         ('理工大学光电院教学楼北侧', None, None),

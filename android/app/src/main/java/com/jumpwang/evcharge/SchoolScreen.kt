@@ -1,7 +1,6 @@
 package com.jumpwang.evcharge
 
 import android.app.Activity
-import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -65,6 +64,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -78,28 +78,45 @@ data class SchoolPile(
     val address: String,
 )
 
-/** 读取打包在 assets 里的学校桩名单。名单由 research/gen_school_piles.py 生成 */
-fun loadSchoolPiles(context: Context): List<SchoolPile> {
-    val text = context.assets.open("school_piles.json").bufferedReader().use { it.readText() }
-    val a = JSONArray(text)
+/** 服务器给的一份全校名单: 版本(名单文件内容的 SHA-256)和名单本身 */
+data class SchoolPiles(val version: String, val piles: List<SchoolPile>)
+
+private val GidRe = Regex("[0-9A-F]{16}")
+
+/** 把一份名单(JSON 数组的文字, 每项 {gid, name, lat, lng, address})读成对象。任何一处格式不对都抛异常, 不悄悄跳过 */
+internal fun parseSchoolPileArray(text: String): List<SchoolPile> {
+    val a = try { JSONArray(text) } catch (e: Exception) { throw IllegalStateException("名单格式异常") }
+    val seen = HashSet<String>()
     return List(a.length()) { i ->
-        val o = a.getJSONObject(i)
-        SchoolPile(
-            gid = o.getString("gid"),
-            name = o.getString("name"),
-            lat = o.getDouble("lat"),
-            lng = o.getDouble("lng"),
-            address = o.getString("address"),
-        )
+        val o = a.optJSONObject(i) ?: throw IllegalStateException("名单格式异常")
+        val gid = o.optString("gid")
+        if (!GidRe.matches(gid) || !seen.add(gid)) throw IllegalStateException("名单格式异常")
+        val lat = o.optDouble("lat")
+        val lng = o.optDouble("lng")
+        val name = o.optString("name")
+        if (name.isEmpty() || !lat.isFinite() || !lng.isFinite()) throw IllegalStateException("名单格式异常")
+        SchoolPile(gid = gid, name = name, lat = lat, lng = lng, address = o.optString("address"))
     }
+}
+
+/** 把 GET /piles 的回应读成一份名单。服务器说了原因时原样带出来 */
+internal fun parseSchoolPiles(text: String): SchoolPiles {
+    val o = try { JSONObject(text) } catch (e: Exception) { null } ?: throw IllegalStateException("名单格式异常")
+    if (!o.optBoolean("ok")) throw IllegalStateException(o.optString("msg").ifEmpty { "服务器没有说明原因" })
+    val version = o.optString("version")
+    val arr = o.optJSONArray("piles") ?: throw IllegalStateException("名单格式异常")
+    val piles = parseSchoolPileArray(arr.toString())
+    if (version.isEmpty() || piles.isEmpty()) throw IllegalStateException("名单格式异常")
+    return SchoolPiles(version, piles)
 }
 
 private val ErrRed = Color(0xFFCC3322)
 
 /**
  * 全校充电桩页, 作为一层盖在主界面上(做法与内嵌地图相同)。
- * 名单来自安装包里预置的 [piles]。每一行的空闲数由 [loadOverview] 一次请求取得, 不逐台查;
- * 点开一行才用 [loadDetail] 查这一台的插口明细。
+ * 名单[piles]在服务器上维护(1.3.1 起), App 每次冷启动向服务器要一次, 这里用的是本机存着的那一份; 取名单的状态通过
+ * [pilesLoading]、[pilesRetrying]、[pilesError]、[pilesAt] 传进来, 写在标题下面, 取不到时可以点"重试"([onRetryPiles])。
+ * 每一行的空闲数由 [loadOverview] 一次请求取得, 不逐台查; 点开一行才用 [loadDetail] 查这一台的插口明细。
  * 两个加载函数都返回 (结果, 失败原因), 两者必有一个为空。网络不好时 Api 按规则重试, 每次重试之前调用传给它的
  * [Api.RetryListener], 页面上写明"正在重试"。
  *
@@ -110,6 +127,11 @@ private val ErrRed = Color(0xFFCC3322)
 @Composable
 fun SchoolScreen(
     piles: List<SchoolPile>,
+    pilesLoading: Boolean,                                 // 正在向服务器取名单
+    pilesRetrying: String?,                                // 取名单正在重试时写明第几次、原因
+    pilesError: String?,                                   // 最近一次取名单失败的原因
+    pilesAt: Long,                                         // 手里这份名单是什么时候取到的(0 = 还没有取到过)
+    onRetryPiles: () -> Unit,                              // 再取一次名单
     myGids: Set<String>,                                   // 已经在主列表里的桩
     loadOverview: suspend (onRetry: Api.RetryListener) -> Pair<Map<String, NearbyStatus>?, String?>,
     loadDetail: suspend (SchoolPile, onRetry: Api.RetryListener) -> Pair<StationSnapshot?, String?>,
@@ -160,7 +182,7 @@ fun SchoolScreen(
     }
 
     fun refreshOverview() {
-        if (loadingOverview) return
+        if (loadingOverview || piles.isEmpty()) return     // 名单还没有: 没有编号可问, 名单到了再问
         loadingOverview = true
         overviewRetrying = null
         scope.launch {
@@ -198,6 +220,8 @@ fun SchoolScreen(
     fun refreshFixesNow() { scope.launch { refreshFixes() } }
 
     LaunchedEffect(Unit) { refreshFixesNow(); refreshOverview() }
+    // 名单是另外取的: 打开这一页时名单还没有、之后才到的话, 这时再问空闲数
+    LaunchedEffect(piles.size) { if (piles.isNotEmpty() && overview == null && !loadingOverview) refreshOverview() }
 
     val view = LocalView.current
     DisposableEffect(Unit) {
@@ -279,6 +303,7 @@ fun SchoolScreen(
                 // 标题下面: 概况(占整行宽度); 选了"按距离排序"时还有位置是几点取的、精度多少
                 val ov = overview
                 val sub = when {
+                    piles.isEmpty() -> ""             // 名单还没有: 原因写在名单的那一行里
                     ov == null && loadingOverview -> overviewRetrying ?: "正在获取 ${piles.size} 台的空闲数…"
                     ov == null -> "没有取到空闲数：${overviewError ?: "未知原因"}"
                     else -> {
@@ -294,6 +319,30 @@ fun SchoolScreen(
                     }
                 }
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    // 名单: 还没有取到过(正在取 / 没取到)、这次没有更新(用的是手里那一份, 写明是几点的)、正常时不显示。
+                    // 取不到或没有更新时可以点"重试"
+                    val (pileLine, pileLineRed) = when {
+                        !hasServer && piles.isNotEmpty() -> "没有配置服务器地址：现在用的是本机存着的名单（${fmtMinute(pilesAt)} 取到的）" to false
+                        !hasServer -> "没有配置服务器地址：取不到全校名单" to true
+                        piles.isEmpty() && pilesLoading -> "正在取全校名单…" to false
+                        piles.isEmpty() -> "全校名单没有取到：${pilesError ?: "未知原因"}" to true
+                        pilesError != null -> "全校名单没有更新：$pilesError（显示的是 ${fmtMinute(pilesAt)} 取到的名单）" to true
+                        else -> "" to false
+                    }
+                    if (pileLine.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(pileLine, Modifier.weight(1f), fontSize = 12.sp,
+                                color = if (pileLineRed) ErrRed else BusyFg)
+                            if (hasServer && !pilesLoading) {
+                                TextButton(onClick = onRetryPiles, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                                    Text("重试", fontSize = 12.sp, color = FreeFg)
+                                }
+                            }
+                        }
+                    }
+                    if (pilesRetrying != null) {
+                        Text(pilesRetrying!!, fontSize = 12.sp, color = BusyFg)
+                    }
                     if (sub.isNotEmpty()) {
                         Text(sub, fontSize = 12.sp, color = if (ov == null && overviewRetrying != null) BusyFg else Color.Gray)
                     }
@@ -357,8 +406,10 @@ fun SchoolScreen(
                     })
                 }
                 if (shown.isEmpty()) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("没有匹配的充电桩", color = Color.Gray)
+                    if (piles.isNotEmpty()) {          // 名单还没有时上面已经写了原因, 这里不再写"没有匹配"
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("没有匹配的充电桩", color = Color.Gray)
+                        }
                     }
                 } else {
                     // 避开底部的系统导航栏(3 键导航时它盖在内容上面, 不避开的话最后几行会被挡住, 2026-11-24 模拟器实测)。

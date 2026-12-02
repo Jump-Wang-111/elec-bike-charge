@@ -3,9 +3,9 @@
 前提: 模拟器已启动, 装着要测的版本(先用 pm path 确认在); 本机的测试用令牌服务(research/_fix/test_server.py)在运行。
 每次重开模拟器之后, 只跑后面几步之前要先 `python -I research/_sort/mock.py setup`(模拟定位来源不会跨重启保留),
 否则排序用的不是指定的位置, 距离会和独立计算对不上。
-  python -I research/_upd/regress.py prepare   App 的服务器地址指向测试服务; 授予定位权限; 给测试服务写一份位置表(用预置名单);
+  python -I research/_upd/regress.py prepare   App 的服务器地址指向测试服务; 授予定位权限; 给测试服务写一份位置表(用仓库里的名单 research/school_piles.json, 测试服务把它当服务器上的名单);
                                               重建模拟定位来源; 从全校页加入 3 台桩(首页预置的桩没有编号和坐标, 排不了序)
-  python -I research/_upd/regress.py school    全校页按距离排序, 52 行与独立计算逐行比对
+  python -I research/_upd/regress.py school    全校页按距离排序, 全部行与独立计算逐行比对
   python -I research/_upd/regress.py home      首页按距离排序, 与独立计算比对(要在 school 之后跑: 那时首页的桩才排得到屏幕上方)
   python -I research/_upd/regress.py record    记录位置: 定位、上传, 核对测试服务里有这条记录
   python -I research/_upd/regress.py misc      查看地图、改名、删除
@@ -104,12 +104,12 @@ def prepare():
     drive.sh('pm', 'grant', drive.PKG, 'android.permission.ACCESS_COARSE_LOCATION')
     drive.sh('pm', 'grant', drive.PKG, 'android.permission.ACCESS_FINE_LOCATION')
     print('  信息  已授予定位权限(pm grant)')
-    piles = json.load(open(os.path.join(ROOT, 'android', 'app', 'src', 'main', 'assets', 'school_piles.json'), encoding='utf-8'))
-    table = {'fetchedAt': int(time.time() * 1000), 'center': '116.316,39.960', 'radiusMeters': 1500, 'count': len(piles),
-             'devices': {p['gid']: {'lat': p['lat'], 'lng': p['lng'], 'address': p['address'], 'name': p['name']} for p in piles}}
+    pl = piles()
+    table = {'fetchedAt': int(time.time() * 1000), 'center': '116.316,39.960', 'radiusMeters': 1500, 'count': len(pl),
+             'devices': {p['gid']: {'lat': p['lat'], 'lng': p['lng'], 'address': p['address'], 'name': p['name']} for p in pl}}
     os.makedirs(WORK, exist_ok=True)
     open(os.path.join(WORK, 'devices.json'), 'w', encoding='utf-8').write(json.dumps(table, ensure_ascii=False, separators=(',', ':')))
-    report(True, '测试服务的位置表', '%d 台' % len(piles))
+    report(True, '测试服务的位置表', '%d 台' % len(pl))
     rc, out = run('research/_sort/mock.py', 'setup')
     report(rc == 0, '重建模拟定位来源', out.replace('\n', ' | '))
     drive.stop()
@@ -145,6 +145,11 @@ def prepare():
     return added
 
 
+def piles():
+    """全校名单(仓库里的正本; 1.3.1 起服务器上维护的就是它)"""
+    return json.load(open(os.path.join(ROOT, 'research', 'school_piles.json'), encoding='utf-8'))
+
+
 def expected():
     """独立计算: {名称: 距离文字}; 以及按次序的 [(名次, 距离文字, 名称)]"""
     path = os.path.join(tempfile.gettempdir(), 'evcharge_expect_fix.txt')
@@ -162,12 +167,12 @@ def school():
     rc, out = run('research/_sort/school.py', 'sort', LAT, LNG)
     report(rc == 0, '排序操作', out.splitlines()[-1][:120] if out else '')
     exp_path, _, rows = expected()
-    report(len(rows) == 52, '独立计算', '%d 行' % len(rows))
+    report(len(rows) == len(piles()), '独立计算', '%d 行' % len(rows))
     rc, out = run('research/_fix/collect_fix.py')
     got_path = os.path.join(tempfile.gettempdir(), 'evcharge_collect_fix.txt')
     open(got_path, 'w', encoding='utf-8').write(out + '\n')
     rc, out = run('research/_fix/cmp_sort.py', exp_path, got_path)
-    report(rc == 0, 'App 里的 52 行与独立计算逐行比对', out.replace('\n', ' | ')[-160:])
+    report(rc == 0, 'App 里的 %d 行与独立计算逐行比对' % len(piles()), out.replace('\n', ' | ')[-160:])
     close_overlay()
 
 

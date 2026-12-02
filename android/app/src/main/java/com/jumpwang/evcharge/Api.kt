@@ -53,6 +53,7 @@ internal fun retryLine(attempt: Int, waitMs: Long, reason: String): String =
  * 车充安小程序 API 的客户端。从 1.3.0 起 App 不直接访问平台: 对平台的查询全部发给我们的服务器
  * (POST /platform/<接口名>, 服务器用自己的令牌去问平台, 再把平台的回答转回来)。
  * 平台只看到服务器的地址; 令牌不进手机; 平台换了域名只改服务器上的配置。
+ * 从 1.3.1 起全校充电桩的名单也在服务器上维护(GET /piles), App 每次冷启动向服务器要一次。
  */
 object Api {
     // ---------- 重试规则(用户 2026-11-30 定), 只写在 exchange 一处 ----------
@@ -385,6 +386,32 @@ object Api {
             parseLatestRelease(text)
         } catch (e: IllegalStateException) {
             throw NetworkException(e.message ?: "版本信息格式异常")
+        }
+    }
+
+    // ---------- 全校充电桩的名单(1.3.1 起在服务器上维护) ----------
+
+    /**
+     * 向服务器取全校充电桩的名单。名单在服务器上维护(加桩、删桩不用发新的安装包), App 不再自带一份。
+     * 带上本机存着的版本([version] 是上一份名单文件内容的 SHA-256): 没有变时服务器回 304, 返回 null;
+     * 变了回 200 和整份名单。网络不好时按规则重试。失败时抛 NetworkException, 消息写明原因
+     */
+    suspend fun fetchSchoolPiles(baseUrl: String, version: String, onRetry: RetryListener = NO_RETRY_LISTENER): SchoolPiles? {
+        val b = Request.Builder().url(relayUrl(baseUrl, "/piles")).get()
+        if (version.isNotEmpty()) b.header("If-None-Match", "\"$version\"")
+        val (code, text) = exchange(b.build(), retry = true, onRetry)
+        if (code == 304) return null
+        if (code == 404) {
+            throw NetworkException("服务器没有这个接口（HTTP 404）：服务器还没有更新到带全校名单的版本")
+        }
+        if (code != 200) {
+            val msg = try { JSONObject(text).optString("msg") } catch (e: Exception) { "" }
+            throw NetworkException(msg.ifEmpty { "服务器返回 HTTP $code" })
+        }
+        return try {
+            parseSchoolPiles(text)
+        } catch (e: IllegalStateException) {
+            throw NetworkException(e.message ?: "名单格式异常")
         }
     }
 

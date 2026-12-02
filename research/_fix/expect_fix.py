@@ -48,7 +48,7 @@ def dist(a, b):
 
 def main():
     me = gcj(float(sys.argv[1]), float(sys.argv[2]))
-    piles = json.load(open(os.path.join(ROOT, 'android', 'app', 'src', 'main', 'assets', 'school_piles.json'), encoding='utf-8'))
+    piles = json.load(open(os.path.join(ROOT, 'research', 'school_piles.json'), encoding='utf-8'))
     try:
         fixes = json.loads(urllib.request.urlopen(SERVICE, timeout=5).read())['fixes']
     except OSError as e:

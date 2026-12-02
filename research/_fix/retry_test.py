@@ -30,6 +30,14 @@ PKG = drive.PKG
 APK = os.path.join(ROOT, 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk')
 WORK = os.path.join(tempfile.gettempdir(), 'evcharge_test_service').replace('\\', '/')
 RELAY = 'http://10.0.2.2:18735/?key=selftest-key-0123456789'
+LIST = json.load(open(os.path.join(ROOT, 'research', 'school_piles.json'), encoding='utf-8'))     # 全校名单: 仓库里的正本(测试服务启动时抄到运行目录)
+N_PILES = len(LIST)                 # 1.3.1 起名单在服务器上维护, 全校页的台数就是它的长度
+SCHOOL_N = '共 %d 台' % N_PILES
+LIST_FILE = WORK + '/school_piles.json'      # 测试服务读的名单文件(改它 = 服务器上换了名单)
+# 装的应当是哪个版本: 从 build.gradle.kts 里读, 不在这里另写一份
+_g = open(os.path.join(ROOT, 'android', 'app', 'build.gradle.kts'), encoding='utf-8').read()
+EXPECT_NAME = re.search(r'[Vv]ersionName"\)\.orNull \?\: "([^"]+)"', _g).group(1)
+EXPECT_V = 'versionCode=%s' % re.search(r'[Vv]ersionCode"\)\.orNull \?\: "(\d+)"', _g).group(1)
 PLOG = WORK + '/fault_proxy.log'
 MLOG = WORK + '/mock_platform.log'
 STATUS, OVERVIEW = '/platform/chargingBike.do', '/platform/getNearDevice.do'
@@ -199,7 +207,7 @@ def open_school():
     ensure_home()
     if not tap_part('全校充电桩'):
         return False
-    return bool(drive.wait_text('共 52 台', 20))
+    return bool(drive.wait_text(SCHOOL_N, 20))
 
 
 def cards_done(ts, visible=1):
@@ -228,9 +236,9 @@ def setup():
     drive.stop()
     adb('uninstall', PKG)
     rc, out = adb('install', '-r', APK)
-    check(rc == 0, '安装调试版 1.3.0', out[-60:])
+    check(rc == 0, '安装调试版 %s' % EXPECT_NAME, out[-60:])
     v = drive.version()
-    check('versionCode=6' in v and 'versionName=1.3.0' in v, '装上的是 1.3.0', v)
+    check(EXPECT_V in v, '装上的是 %s' % EXPECT_NAME, v)
     drive.launch(settle=1)           # 刚装好的 App 还没有自己的设置文件: 先启动一次, 等它把设置文件建出来
     for _ in range(60):
         try:
@@ -247,19 +255,22 @@ def setup():
 def s_start():
     m, mm = mark(PLOG), mark(MLOG)
     drive.launch(settle=1)
-    # 冷启动要几秒才发请求: 先等故障代理看到启动时那 10 个请求(4 次按设备号查编号、4 次查状态、取现场记录、查新版本), 再看界面和设置
+    # 冷启动要几秒才发请求: 先等故障代理看到启动时那 11 个请求(4 次按设备号查编号、4 次查状态、取现场记录、查新版本、取全校名单), 再看界面和设置
     log, el = wait_log(m, lambda log: (len(actions(log, 'getChargingBikeByQrCode.do')) >= 4 and len(actions(log, STATUS)) >= 4
-                                       and any('GET /fixes' in l for l in log) and any('GET /app/latest' in l for l in log)), 60)
+                                       and any('GET /fixes' in l for l in log) and any('GET /app/latest' in l for l in log)
+                                       and any('GET /piles' in l for l in log)), 60)
     a = actions(log, 'getChargingBikeByQrCode.do')
     check(len(a) == 4 and all(x == ('ok', '200') for x in a), '启动: 先按设备号查 GID, 4 次都是 200(经由服务器)', '%.1f 秒 %s' % (el, a))
     a = actions(log, STATUS)
     check(len(a) == 4 and all(x == ('ok', '200') for x in a), '启动: 再查 4 台的实时状态, 都是 200', str(a))
-    ts, el = wait_texts(lambda ts: cards_done(ts, visible=2), 30)
+    ts, el = wait_texts(lambda ts: cards_done(ts, visible=2) and any(t == '%d 台' % N_PILES for t in ts), 30)
     check(len(ts) > 0, '启动后预置的桩显示出了空闲数(一屏看得见两三张; 4 台的请求都成功由上面两条证明)', '%.1f 秒' % el)
     if not ts:
         shot('start')
     check(any('GET /fixes' in l and 'ok: 200' in l for l in log) and any('GET /app/latest' in l and 'ok: 200' in l for l in log), '启动: 现场记录和版本信息也取到了', '')
     check(not any('GET /token' in l for l in log), 'App 没有再向服务器取令牌(GET /token 一次都没有)', '')
+    check(actions(log, '/piles') == [('ok', '200')], '启动: 全校名单是从服务器取的(GET /piles 一次, 200); 首页入口写着 %d 台' % N_PILES,
+          str(actions(log, '/piles')))
     xml = prefs.read()
     check('openId' not in xml and 'authorization' not in xml and 'credUpdatedAt' not in xml, '旧版本存在本机的令牌已被清掉', '')
     ml = [json.loads(l) for l in since(MLOG, mm)]
@@ -281,7 +292,7 @@ def s_school():
     m = mark(PLOG)
     t0 = time.time()
     ok = open_school()
-    check(ok, '全校页: 打开后显示"共 52 台"', '%.1f 秒' % (time.time() - t0))
+    check(ok, '全校页: 打开后显示"%s"' % SCHOOL_N, '%.1f 秒' % (time.time() - t0))
     if not ok:
         shot('school')
         return
@@ -298,7 +309,7 @@ def s_retry_success():
     m = mark(PLOG)
     t0 = time.time()
     tap_desc('刷新空闲数')
-    seen, el, ok = watch(lambda ts: not any('正在重试' in t for t in ts) and time.time() - t0 > 3 and any('共 52 台' in t for t in ts), 45)
+    seen, el, ok = watch(lambda ts: not any('正在重试' in t for t in ts) and time.time() - t0 > 3 and any(SCHOOL_N in t for t in ts), 45)
     nums = retry_numbers(seen)
     check(ok and el < 25, '4 次失败后第 5 次成功: 最终显示新的概况', '%.1f 秒' % el)
     check(3 in nums and 4 in nums and max(nums or [0]) == 4, '界面上写明了正在重试、第几次(读一次界面要 1~2 秒, 第 1、2 次各只停留 1、2 秒, 不要求一定读到)', str(nums))
@@ -415,7 +426,9 @@ def s_refuse():
     seen, el, ok = watch(lambda ts: cards_done(ts) and time.time() - t_tap > 7, 40)
     nums = retry_numbers(seen)
     check(ok, '连不上(新连接一建立就断开): 重试; 6.5 秒后恢复, 之后的重试成功', '%.1f 秒 %s' % (el, nums))
-    check(2 in nums and 3 in nums, '界面上写了正在重试、第几次(第 2 次停留 2 秒、第 3 次停留 4 秒; 第 1 次只停留 1 秒, 不要求读到)', str(nums))
+    # 读一次界面要 1~2 秒, 停留 2 秒的那一行偶尔会跨过去(2026-12-02 读到了第 1、3 次, 漏了第 2 次, 而代理日志证明三次重试都发了):
+    # 要求一定读得到停留 4 秒的第 3 次, 并且至少还读到一条
+    check(3 in nums and len(nums) >= 2, '界面上写了正在重试、第几次(至少两条, 其中一定有停留 4 秒的第 3 次)', str(nums))
     log = since(PLOG, m)
     check(any('refuse' in l for l in log) and actions(log, STATUS)[-1] == ('ok', '200'), '故障代理看到: 先断开、再拒绝几次, 最后一次 200', str([l.split('-> ')[-1][:30] for l in log if STATUS in l or 'refuse' in l]))
     if not ok:
@@ -440,8 +453,8 @@ def s_502():
     # 界面从点下去那一刻就开始读: "正在重试"的每一行只停留 1~4 秒, 读一次界面要 1~2 秒, 中间不能先睡一会儿再看
     # (2026-11-30 原先点完先睡 6.5 秒再看, 那时第 3 次重试只剩 1 秒多, 读不到, 误报过一次)
 
-    def done(ts):                   # 读到的必须是真实的界面(有"共 52 台")、不在重试、并且日志里概况接口已经以 200 结束
-        return (bool(ts) and any('共 52 台' in t for t in ts)
+    def done(ts):                   # 读到的必须是真实的界面(有 SCHOOL_N)、不在重试、并且日志里概况接口已经以 200 结束
+        return (bool(ts) and any(SCHOOL_N in t for t in ts)
                 and not any('正在重试' in t or '刷新失败' in t for t in ts)
                 and actions(since(PLOG, m), OVERVIEW)[-1:] == [('ok', '200')])
 
@@ -475,9 +488,113 @@ def s_no_server():
     wait_texts(cards_done, 30)
 
 
+def cold_start():
+    """停掉 App 再启动(冷启动), 等首页的卡片显示出状态。返回故障代理日志的标记"""
+    drive.stop()
+    m = mark(PLOG)
+    drive.launch(settle=1)
+    wait_texts(lambda ts: cards_done(ts, visible=2), 40)
+    return m
+
+
+def open_school_page():
+    ensure_home()
+    return tap_part('全校充电桩')
+
+
+def s_piles_304():
+    """取到过一次名单之后再冷启动: App 带着手里那份的版本去问, 名单没有变, 服务器回 304(没有正文)"""
+    m = cold_start()
+    log, el = wait_log(m, lambda log: any('GET /piles' in l for l in log), 30)
+    line = [l for l in log if 'GET /piles' in l]
+    check(len(line) == 1 and '-> ok: 304' in line[0] and '应答 0 字节' in line[0],
+          '取到过名单之后再冷启动: 带着版本去问(GET /piles 一次), 服务器回 304、没有正文', str(line)[:110])
+    check(bool(open_school_page()), '打开全校页', '')
+    ts, el = wait_texts(lambda ts: any(SCHOOL_N in t for t in ts), 20)
+    check(len(ts) > 0 and not any('名单没有' in t for t in ts), '304 之后名单还在, 页面上没有"没有取到/没有更新"的提示', '%.1f 秒' % el)
+    ensure_home()
+
+
+def s_piles_changed():
+    """服务器上换了名单(没有发新安装包): 下一次冷启动拿到的是新名单, 全校页按新名单显示"""
+    three = sorted(LIST, key=lambda p: p['name'])[:3]
+    gone = LIST[-1]['name']           # 新名单里没有的一台
+    backup = open(LIST_FILE, 'rb').read()
+    try:
+        open(LIST_FILE, 'w', encoding='utf-8', newline='\n').write(json.dumps(three, ensure_ascii=False, indent=1) + '\n')
+        m = cold_start()
+        log, el = wait_log(m, lambda log: any('GET /piles' in l and 'ok: 200' in l for l in log), 30)
+        check(any('GET /piles' in l and 'ok: 200' in l for l in log), '服务器上的名单换了: 冷启动时 GET /piles 回 200(整份新名单)', '%.1f 秒' % el)
+        ts, el = wait_texts(lambda ts: any(t == '3 台' for t in ts), 20)
+        check(len(ts) > 0, '首页入口写的是新名单的台数(3 台)', '%.1f 秒' % el)
+        check(bool(open_school_page()), '打开全校页', '')
+        ts, el = wait_texts(lambda ts: any('共 3 台' in t for t in ts), 20)
+        check(len(ts) > 0 and not any(gone in t for t in ts), '全校页按新名单显示: "共 3 台", 名单外的桩不在了',
+              '%.1f 秒 %s' % (el, [t for t in ts if '共 ' in t][:1]))
+        ensure_home()
+    finally:
+        open(LIST_FILE, 'wb').write(backup)
+    # 名单换回来了: 再冷启动一次, 拿到的又是完整的名单
+    m = cold_start()
+    wait_log(m, lambda log: any('GET /piles' in l and 'ok: 200' in l for l in log), 30)
+    ts, el = wait_texts(lambda ts: any(t == '%d 台' % N_PILES for t in ts), 20)
+    check(len(ts) > 0, '名单换回来之后再冷启动: 又是 %d 台' % N_PILES, '%.1f 秒' % el)
+
+
+def s_piles_stale():
+    """本机有上一次的名单, 这一次取不到: 全校页照常显示上一次的名单, 顶部写明"没有更新"和原因; 恢复后点"重试"就好了"""
+    queue(*['piles:close'] * 6)          # 第一次加 5 次重试都失败(连接被断开)
+    m = cold_start()
+    log, el = wait_log(m, lambda log: len(actions(log, '/piles')) >= 6, 60)
+    a = actions(log, '/piles')
+    check(len(a) == 6 and all(x == ('close', '断开连接') for x in a), '取名单失败时按规则重试: 一共 6 个请求都被断开', '%.1f 秒 %s' % (el, str(a)[:60]))
+    check(bool(open_school_page()), '打开全校页', '')
+    ts, el = wait_texts(lambda ts: any('全校名单没有更新' in t and '已重试 5 次' in t for t in ts) and any(SCHOOL_N in t for t in ts), 20)
+    check(len(ts) > 0, '全校页: 照常显示上一次的名单(%s), 顶部写明"全校名单没有更新"和原因(已重试 5 次)' % SCHOOL_N,
+          '%.1f 秒 %s' % (el, [t[:60] for t in ts if '名单没有更新' in t][:1]))
+    queue()
+    # 按文字精确等于"重试"去找按钮: 提示那一行写着"已重试 5 次", 也含"重试"两个字, 按"包含"去找会点到提示文字
+    # (2026-12-02 第 c 轮就是这样点空的, 代理日志里点按之后没有任何请求)
+    check(bool(drive.tap('重试')), '点了"重试"按钮', '')
+    ts, el = wait_texts(lambda ts: any(SCHOOL_N in t for t in ts) and not any('名单没有更新' in t or '正在重试' in t for t in ts), 30)
+    # 本机这份名单就是最新的: 重试时带着版本去问, 服务器回 304(不是 200), 提示消失、名单还在
+    # (2026-12-02 第一次正式跑时这里写的是要求 200, 判了不符合; 界面对、日志也对, 错的是这一行预期)
+    check(len(ts) > 0 and actions(since(PLOG, m), '/piles')[-1] == ('ok', '304'), '重试之后: 服务器回 304(名单没有变), 提示消失, 名单还在',
+          '%.1f 秒 %s' % (el, str(actions(since(PLOG, m), '/piles')[-1:])))
+    ensure_home()
+
+
+def s_piles_fail_first():
+    """本机还没有名单(新装的 App), 取名单一直失败: 全校页写明"没有取到"和原因, 给"重试"; 恢复后点重试拿到名单"""
+    ensure_home()
+    drive.stop()
+    xml = prefs.read()
+    xml = re.sub(r'\s*<string name="schoolPiles">.*?</string>', '', xml, flags=re.S)
+    xml = re.sub(r'\s*<long name="schoolPilesAt" value="\d+" />', '', xml)
+    prefs.write(xml)
+    queue(*['piles:503'] * 6)
+    m = mark(PLOG)
+    drive.launch(settle=1)
+    log, el = wait_log(m, lambda log: len(actions(log, '/piles')) >= 6, 60)
+    check(bool(open_school_page()), '打开全校页', '')
+    ts, el = wait_texts(lambda ts: any('全校名单没有取到' in t and '已重试 5 次' in t and 'HTTP 503' in t for t in ts), 20)
+    check(len(ts) > 0 and not any(SCHOOL_N in t or '没有匹配' in t for t in ts),
+          '本机还没有名单、服务器一直回 503: 全校页写明"全校名单没有取到"、原因(已重试 5 次, HTTP 503), 没有台数、没有"没有匹配"',
+          '%.1f 秒 %s' % (el, [t[:70] for t in ts if '名单没有取到' in t][:1]))
+    queue()
+    # 按文字精确等于"重试"去找按钮: 提示那一行写着"已重试 5 次", 也含"重试"两个字, 按"包含"去找会点到提示文字
+    # (2026-12-02 第 c 轮就是这样点空的, 代理日志里点按之后没有任何请求)
+    check(bool(drive.tap('重试')), '点了"重试"按钮', '')
+    ts, el = wait_texts(lambda ts: any(SCHOOL_N in t for t in ts) and not any('名单没有取到' in t or '正在重试' in t for t in ts), 30)
+    check(len(ts) > 0, '重试之后取到了名单: 全校页显示 %s' % SCHOOL_N, '%.1f 秒' % el)
+    ensure_home()
+
+
 SCENARIOS = [('start', s_start), ('card_refresh', s_card_refresh), ('school', s_school), ('retry_success', s_retry_success),
              ('429', s_429), ('code02', s_code02), ('limit45', s_limit45), ('cancel', s_cancel), ('refuse', s_refuse),
-             ('502', s_502), ('no_server', s_no_server)]
+             ('502', s_502),
+             ('piles_304', s_piles_304), ('piles_changed', s_piles_changed), ('piles_stale', s_piles_stale), ('piles_fail_first', s_piles_fail_first),
+             ('no_server', s_no_server)]
 
 setup()
 for name, fn in SCENARIOS:
@@ -488,7 +605,7 @@ for name, fn in SCENARIOS:
     if only and name not in ('start', 'no_server'):
         # 单独跑一个场景时 App 还没有启动(启动场景负责启动它): 先启动并等启动时那一批请求结束
         drive.launch(settle=1)
-        wait_texts(lambda ts: cards_done(ts) or any('共 52 台' in t for t in ts), 40)
+        wait_texts(lambda ts: cards_done(ts) or any(SCHOOL_N in t for t in ts), 40)
     try:
         fn()
     except Exception as e:

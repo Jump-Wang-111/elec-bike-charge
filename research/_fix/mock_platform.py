@@ -27,9 +27,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 WORK = os.path.join(tempfile.gettempdir(), 'evcharge_test_service').replace('\\', '/')
 CONTROL = WORK + '/mock_platform.control'
 LOG = WORK + '/mock_platform.log'
-PILES = json.load(open(os.path.join(ROOT, 'android', 'app', 'src', 'main', 'assets', 'school_piles.json'), encoding='utf-8'))
 OTHERS = ['AAAA000000000001', 'BBBB000000000002']          # 不在 App 名单里的两台: 服务器应当把它们过滤掉
-NAMES = {p['gid']: p['name'] for p in PILES}                 # 学校名单里的桩的名字(真实的平台回的是登记的设备名, App 拿它做卡片标题)
+
+
+def piles():
+    """全校名单。优先读测试服务运行目录里的那一份(测试换了名单, 这里的回答跟着变); 没有就读仓库里的正本"""
+    for path in (WORK + '/school_piles.json', os.path.join(ROOT, 'research', 'school_piles.json')):
+        if os.path.exists(path):
+            return json.load(open(path, encoding='utf-8'))
+    return []
 log_lock = threading.Lock()
 
 
@@ -96,7 +102,7 @@ class H(BaseHTTPRequestHandler):
             return
         if api == 'getNearDevice.do':
             devices = [{'GID': p['gid'], 'freeChannel': i % 5, 'allChannel': 10, 'deviceStatus': '离线' if i % 7 == 3 else '在线'}
-                       for i, p in enumerate(PILES)]
+                       for i, p in enumerate(piles())]
             devices += [{'GID': g, 'freeChannel': 9, 'allChannel': 10, 'deviceStatus': '在线'} for g in OTHERS]
             self.reply({'code': '00', 'msg': '查询成功', 'data': {'deviceList': devices, 'total': len(devices)}})
         elif api == 'getChargingBikeByQrCode.do':
@@ -104,9 +110,10 @@ class H(BaseHTTPRequestHandler):
             self.reply({'code': '00', 'msg': '查询成功', 'data': {'GID': gid, 'deviceModel': 'dpc', 'operatorId': '100664'}})
         elif api == 'chargingBike.do':
             gid = form.get('GID', '')
+            names = {p['gid']: p['name'] for p in piles()}
             # 学校名单里的桩回名单里的名字; 别的编号是测试造出来的, 回"模拟的桩 加编号末 6 位"
             self.reply({'code': '00', 'msg': '查询成功', 'data': {
-                'siteName': NAMES.get(gid, '模拟场地'), 'deviceName': NAMES.get(gid, '模拟的桩 ' + gid[-6:]),
+                'siteName': names.get(gid, '模拟场地'), 'deviceName': names.get(gid, '模拟的桩 ' + gid[-6:]),
                 'channelMap': {str(i + 1): {'channelStatus': ['I', 'C', 'I', 'I', 'O'][i % 5], 'chargedQuantity': 0.0}
                                for i in range(10)}}})
         else:

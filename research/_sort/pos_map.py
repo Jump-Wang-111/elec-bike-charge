@@ -61,7 +61,7 @@ if __name__ == '__main__':
             x, y = at(clat, clng)
             d.text((x, y), t['name'], fill=(0, 60, 190), font=font(15), anchor='mm')
     if '--piles' in sys.argv:
-        with open(os.path.join(ROOT, 'android', 'app', 'src', 'main', 'assets', 'school_piles.json'), encoding='utf-8') as f:
+        with open(os.path.join(ROOT, 'research', 'school_piles.json'), encoding='utf-8') as f:
             piles = sorted(json.load(f), key=lambda p: (p['lat'], p['lng']))
         for i, p in enumerate(piles, 1):
             x, y = at(p['lat'], p['lng'])

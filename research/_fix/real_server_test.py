@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""在模拟器上对真实服务器做端到端测试(App 1.3.0: 查询全部经由服务器)。只读, 不上传任何东西。
+"""在模拟器上对真实服务器做端到端测试(查询全部经由服务器; 1.3.1 起全校名单也从服务器取)。只读, 不上传任何东西。
 做法:
   1. 把 App 的服务器地址改成真实服务器的公网地址(research/_upd/set_real_relay.py, 密钥不显示);
   2. 清掉模拟器里的桩列表: 重试测试留下的 4 台是模拟平台给的编号, 真实平台不认识(回"设备未登记");
      清掉后 App 启动时重新预置 4 台真实的桩(2026-11-30 第一次跑没做这一步, 首页 4 张卡片都是"设备未登记");
   3. 重新启动 App, 读界面: 首页 4 台预置的桩是否都显示出了空闲数(顶部读一次、滚到底再读一次, 按卡片核对);
-     全校页是否显示"共 52 台"; 设置里手动"检查更新"的结果(装的就是最新的, 应当是"已是最新版本")。
+     全校页是否显示"共 N 台"(N = 服务器上名单的台数; 1.3.1 起名单在服务器上维护, 这里按仓库里的正本核对);
+     设置里手动"检查更新"的结果(装的就是最新的, 应当是"已是最新版本")。
 截图存到 research/_emu/shots/real_*.png。
-用法(在项目根目录, 模拟器已启动, 装的是 1.3.0): python -I research/_fix/real_server_test.py
+用法(在项目根目录, 模拟器已启动, 装的是要测的版本): python -I research/_fix/real_server_test.py
 退出码: 0 全部符合; 1 有不符合的
 """
+import json
 import os
 import re
 import subprocess
@@ -25,6 +27,10 @@ import drive
 import prefs
 
 bad = 0
+# 装的应当是哪个版本: 从 build.gradle.kts 里读(2026-12-02 之前这里写死着"装的是 1.3.0")
+_g = open(os.path.join(ROOT, 'android', 'app', 'build.gradle.kts'), encoding='utf-8').read()
+APP_NAME = re.search(r'[Vv]ersionName"\)\.orNull \?: "([^"]+)"', _g).group(1)
+SCHOOL_N = '共 %d 台' % len(json.load(open(os.path.join(ROOT, 'research', 'school_piles.json'), encoding='utf-8')))   # 全校名单的台数(仓库里的正本 = 服务器上发布的)
 
 
 def check(ok, name, detail=''):
@@ -117,9 +123,10 @@ if not any(t.startswith('全校充电桩') for t in texts()):
     sh('input', 'swipe', '500', '600', '500', '1700', '400')  # 滚回顶部
     time.sleep(1)
 if drive.tap_part('全校充电桩'):
-    ts, el = wait(lambda ts: any('共 52 台' in t for t in ts) and not any('正在重试' in t for t in ts), 90)
-    line = [t for t in ts if '共 52 台' in t]
-    check(len(line) > 0, '全校页: 显示"共 52 台"', '%.1f 秒 %s' % (el, line[:1]))
+    ts, el = wait(lambda ts: any(SCHOOL_N in t for t in ts) and not any('正在重试' in t for t in ts), 90)
+    line = [t for t in ts if SCHOOL_N in t]
+    check(len(line) > 0 and not any('名单没有' in t for t in ts), '全校页: 显示"%s"(名单是从真实服务器取的), 没有"没有取到/没有更新"的提示' % SCHOOL_N,
+          '%.1f 秒 %s' % (el, line[:1]))
     drive.shot('real_school')
     drive.tapdesc('关闭')
     time.sleep(1)
@@ -144,7 +151,7 @@ if found:
     check(tapped, '设置: 点了"检查更新"', '')
     ts, el = wait(lambda ts: any(t == '已是最新版本' for t in ts), 60)
     line = [t for t in texts() if '最新版本' in t or '有新版本' in t or '检查更新失败' in t or '没有成功' in t]
-    check(len(ts) > 0, '设置: 手动检查更新的结果是"已是最新版本"(装的是 1.3.0, 服务器上发布的版本不比它新)', '%.1f 秒 %s' % (el, line[:1]))
+    check(len(ts) > 0, '设置: 手动检查更新的结果是"已是最新版本"(装的是 %s, 服务器上发布的版本不比它新)' % APP_NAME, '%.1f 秒 %s' % (el, line[:1]))
     drive.shot('real_settings_update')
     sh('input', 'keyevent', '4')          # 关掉设置对话框
     time.sleep(0.8)

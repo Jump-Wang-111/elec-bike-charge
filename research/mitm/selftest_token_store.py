@@ -52,12 +52,13 @@ KEY = 'selftest-key-0123456789'
 # 每个补丁预期新增的行数
 ADDED = {'patch_token_store.py': 18, 'patch_token_store_gids.py': 20, 'patch_token_store_fixes.py': 212,
          'patch_token_store_app.py': 133, 'patch_token_store_keepalive.py': 61, 'patch_token_store_nodelay.py': 1,
-         'patch_token_store_proxy.py': 212}
+         'patch_token_store_proxy.py': 212, 'patch_token_store_piles.py': 66}
 # 每个补丁打上之后, 文件里一定有、打之前一定没有的一串字符(用来判断是不是已经打过)
 SENTINEL = {'patch_token_store.py': 'DEVICES_FILE', 'patch_token_store_gids.py': 'def _query',
             'patch_token_store_fixes.py': 'FIXES_FILE', 'patch_token_store_app.py': 'APP_DIR',
             'patch_token_store_keepalive.py': 'protocol_version = "HTTP/1.1"',
-            'patch_token_store_nodelay.py': 'disable_nagle_algorithm = True', 'patch_token_store_proxy.py': '_proxy_handle'}
+            'patch_token_store_nodelay.py': 'disable_nagle_algorithm = True', 'patch_token_store_proxy.py': '_proxy_handle',
+            'patch_token_store_piles.py': 'PILES_FILE'}
 # 上传类检查用的桩编号(都是预置名单里真实的编号); 基准点在信息科技实验楼南侧
 G1, G2, G3 = 'FFFF000102078890', 'FFFF000102079310', 'FFFF000102108484'
 G4, G5, G6, G0 = 'FFFF000102075629', 'FFFF000102079077', 'FFFF000102124018', 'FFFF000000000000'
@@ -286,7 +287,7 @@ def main():
             check(after == before, '  文件内容不变', '')
         return after
 
-    patches = [p for p in ADDED if not (NO_PROXY and p == 'patch_token_store_proxy.py')]
+    patches = [p for p in ADDED if not (NO_PROXY and p in ('patch_token_store_proxy.py', 'patch_token_store_piles.py'))]   # 名单补丁要用代理补丁的 PROXY_DIR
     for script in patches:
         apply(script, SENTINEL[script] not in src)
     new = open(srv, encoding='utf-8').read()
@@ -298,10 +299,14 @@ def main():
     dev_file, state_file = tmp + '/devices.json', tmp + '/state.json'
     fix_file, fix_lock = tmp + '/fixes.json', tmp + '/fixes.lock'
     app_dir = tmp + '/app'
+    piles_file = tmp + '/school_piles.json'
     run = re.sub(r'^ACCESS_KEY = .*$', f'ACCESS_KEY = "{KEY}"', new, flags=re.M)
-    for a, b in (('"/opt/mitm/data/devices.json"', dev_file), ('"/opt/evcharge/token.json"', state_file),
-                 ('"/opt/evcharge/fixes.json"', fix_file), ('"/opt/evcharge/fixes.lock"', fix_lock),
-                 ('"/opt/evcharge/app"', app_dir)):
+    paths = [('"/opt/mitm/data/devices.json"', dev_file), ('"/opt/evcharge/token.json"', state_file),
+             ('"/opt/evcharge/fixes.json"', fix_file), ('"/opt/evcharge/fixes.lock"', fix_lock),
+             ('"/opt/evcharge/app"', app_dir)]
+    if not NO_PROXY:
+        paths.append(('"/opt/evcharge/school_piles.json"', piles_file))
+    for a, b in paths:
         check(run.count(a) == 1, '路径在文件里恰好出现一次', a)
         run = run.replace(a, f'"{b}"')
 
@@ -1084,6 +1089,108 @@ def main():
                 err_tail = f.read().decode('utf-8', 'replace')[-400:]
             check(codes == [400] * 59 + [429], '代理: 限速同样按每个地址每分钟 60 个请求计',
                   str([i for i, x in enumerate(codes) if x != 400][:5]) + ' ' + str(codes[-3:]) + ('' if 0 not in codes else ' 服务错误输出末尾: ' + err_tail))
+            # ============ 全校充电桩的名单 GET /piles(名单在服务器上维护; 规则文件 piles_rules.py 和自检在同一个目录) ============
+            empty_dir = tmp + '/no_rules'
+            os.makedirs(empty_dir, exist_ok=True)
+            run3 = run.replace('"/opt/mitm"', '"%s"' % empty_dir)          # 这个实例找不到 piles_rules.py
+            check(run3 != run, '全校名单: 能做出一个找不到规则文件的实例', '')
+            P1 = [{'gid': 'FFFF000102116557', 'name': '北京理工大学5号教学楼1号机', 'lat': 39.957565, 'lng': 116.32295, 'address': '甲'},
+                  {'gid': 'FFFF000102075629', 'name': '理工大学光电院教学楼北侧', 'lat': 39.96, 'lng': 116.316, 'address': ''}]
+            P3 = dict(P1[0], gid='FFFF000102042270', name='理工大学京工风味食堂西侧', lat=39.96, lng=116.316, address='')
+            raw1 = json.dumps(P1, ensure_ascii=False, indent=1).encode()
+            sha = lambda raw: hashlib.sha256(raw).hexdigest()
+
+            PLP = '/piles'          # pget 要的是路径, 不能带 http://主机(带了的话请求行里是整个地址, 服务不认, 回 404)
+
+            def pget(conn, path, headers=None):
+                """在一条连接上发一个 GET 并读完正文。返回 (状态码, 正文字节, 应答头里的 ETag)"""
+                conn.request('GET', path, headers=headers or {})
+                r = conn.getresponse()
+                b = r.read()
+                return r.status, b, r.getheader('ETag')
+
+            base = restart2('全校名单: 换一个新实例', {'EV_PLATFORM_CONF': conf})
+            PL = base + '/piles'
+            if os.path.exists(piles_file):
+                os.remove(piles_file)
+            c, b = http('GET', PL); check(c == 403, '全校名单: 没带密钥 403', str(c))
+            c, b = http('GET', PL + '?key=wrong'); check(c == 403, '全校名单: 错密钥 403', str(c))
+            c, b = http('GET', PL + k); o = json.loads(b)
+            check(c == 503 and o.get('ok') is False and 'school_piles.json' in o.get('msg', ''),
+                  '全校名单: 名单文件还不存在时 503, 写明是哪个文件读不出来', f'{c} {str(o)[:100]}')
+            open(piles_file, 'wb').write(raw1)
+            c, b = http('GET', PL + k); o = json.loads(b)
+            check(c == 200 and o.get('ok') is True and o['count'] == 2 and o['piles'] == P1 and o['version'] == sha(raw1),
+                  '全校名单: 文件放进去之后(没有重启)下一个请求就是 200: 名单、数量、版本(文件内容的 SHA-256)都对', f'{c} {str(o)[:120]}')
+            conn = httpclient.HTTPConnection('127.0.0.1', svc.port, timeout=10)
+            c1, b1, etag = pget(conn, PLP + k)
+            c2, b2, _ = pget(conn, PLP + k, {'If-None-Match': etag})
+            c3, b3, _ = pget(conn, PLP + k, {'If-None-Match': '"0000"'})
+            c4, b4, _ = pget(conn, '/ping')
+            conn.close()
+            check(c1 == 200 and etag == '"%s"' % sha(raw1), '全校名单: 200 的应答头 ETag 是加了引号的版本', f'{c1} {etag}')
+            check(c2 == 304 and b2 == b'', '全校名单: 带一样的 If-None-Match 回 304, 没有正文', f'{c2} {len(b2)} 字节')
+            check(c3 == 200 and json.loads(b3)['count'] == 2, '全校名单: 带的版本不对(名单变过了)回完整的名单', f'{c3} {len(b3)} 字节')
+            check(c4 == 200, '全校名单: 304 之后这条连接还能接着用(保持连接没有被 304 破坏)', str(c4))
+            BAD = [
+                (b'not json', '不是合法的 JSON'),
+                (b'\xff\xfe[]', '不是 UTF-8'),
+                (b'[]', '至少'),
+                (b'{"a": 1}', '数组'),
+                (json.dumps([dict(P1[0], gid='FFFF00010211655g')], ensure_ascii=False).encode(), '16 位'),
+                (json.dumps([P1[0], dict(P1[1], gid=P1[0]['gid'])], ensure_ascii=False).encode(), '重复'),
+                (json.dumps([dict(P1[0], name='')], ensure_ascii=False).encode(), '名称'),
+                (json.dumps([dict(P1[0], name=' 前后有空格 ')], ensure_ascii=False).encode(), '名称'),
+                # 京工风味食堂西侧在平台上登记的坐标(学校以北约 10 公里): 不能原样放进名单
+                (json.dumps([dict(P1[0], gid=P3['gid'], name=P3['name'], lat=40.03701, lng=116.35211)], ensure_ascii=False).encode(), '校园范围'),
+                (json.dumps([dict(P1[0], lng='116.32')], ensure_ascii=False).encode(), '不是数字'),
+                (json.dumps([dict(P1[0], extra=1)], ensure_ascii=False).encode(), '字段'),
+                (json.dumps([P1[1], P1[0]], ensure_ascii=False).encode(), '排序'),
+                (json.dumps([dict(P1[0], address='x' * 201)], ensure_ascii=False).encode(), '地址'),
+                (json.dumps([P1[0]] * 301, ensure_ascii=False).encode(), '上限'),
+            ]
+            for n, (raw, word) in enumerate(BAD):
+                open(piles_file, 'wb').write(raw)
+                os.utime(piles_file, None)
+                c, b = http('GET', PL + k); o = json.loads(b)
+                check(c == 503 and o.get('ok') is False and word in o.get('msg', ''),
+                      '全校名单: 不合格的名单(%d) -> 503, 原因里写明"%s"' % (n + 1, word), f'{c} {o.get("msg", "")[:90]}')
+            open(piles_file, 'wb').write(raw1)
+            t = time.time()
+            os.utime(piles_file, (t, t + 5))                      # 内容没变, 修改时间变了: 版本只看内容
+            conn = httpclient.HTTPConnection('127.0.0.1', svc.port, timeout=10)
+            c1, b1, etag = pget(conn, PLP + k)
+            c2, b2, _ = pget(conn, PLP + k, {'If-None-Match': '"%s"' % sha(raw1)})
+            conn.close()
+            check(c1 == 200 and etag == '"%s"' % sha(raw1) and c2 == 304, '全校名单: 文件重写了一遍但内容没变: 版本不变, 照样 304', f'{c1} {c2}')
+            raw2 = json.dumps([P1[0], P3, P1[1]], ensure_ascii=False, indent=1).encode()      # 按名称排好序的三台
+            open(piles_file, 'wb').write(raw2)
+            conn = httpclient.HTTPConnection('127.0.0.1', svc.port, timeout=10)
+            c1, b1, etag2 = pget(conn, PLP + k)
+            c2, b2, _ = pget(conn, PLP + k, {'If-None-Match': etag})          # 还拿着上一版的版本: 应回完整的新名单
+            conn.close()
+            o = json.loads(b1) if c1 == 200 else {}
+            check(c1 == 200 and o.get('count') == 3 and o.get('piles') == [P1[0], P3, P1[1]] and o.get('version') == sha(raw2)
+                  and c2 == 200 and json.loads(b2).get('count') == 3,
+                  '全校名单: 发布了新名单(替换文件, 没有重启): 下一个请求就是新的; 带旧版本来的也拿到新的', f'{c1} {o.get("count")} {c2}')
+            log_file3 = tmp + '/service_piles.log'
+            svc.stop()
+            svc = Service(run2, tmp, env={'EV_PLATFORM_CONF': conf}, log=log_file3)
+            check(svc.up, '全校名单: 再换一个新实例(查日志)', svc.why_down())
+            http('GET', svc.base + '/piles' + k)
+            http('GET', svc.base + '/ping')
+            http('GET', svc.base + '/piles' + k)
+            with open(log_file3, 'rb') as f:
+                log = f.read().decode('utf-8', 'replace')
+            # /ping 有两行: 启动时探测的那一次和上面这一次
+            check('/piles' not in log and log.count('GET /ping') == 2, '全校名单: 日志里没有 /piles 的请求(不逐条记日志), 其他接口照旧', log[-200:])
+            svc.stop()
+            svc = Service(run3, tmp, env={'EV_PLATFORM_CONF': conf})
+            check(svc.up, '全校名单: 规则文件找不到的实例也能启动(只在有人问名单时才去读规则)', svc.why_down())
+            c, b = http('GET', svc.base + '/piles' + k); o = json.loads(b)
+            check(c == 503 and 'piles_rules' in o.get('msg', ''), '全校名单: 规则文件(piles_rules.py)找不到时 503, 写明原因',
+                  f'{c} {o.get("msg", "")[:100]}')
+            c, b = http('GET', svc.base + '/ping'); check(c == 200, '全校名单: 规则文件找不到不影响别的接口(/ping 照常)', str(c))
         mock.shutdown()
         mock.server_close()
     finally:

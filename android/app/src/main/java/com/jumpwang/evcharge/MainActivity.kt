@@ -176,15 +176,15 @@ fun App() {
     val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         permissionReply.resume(grants)
     }
-    // 预置的学校桩名单(打包在安装包里)。读不出来只可能是安装包有问题: 这时不显示入口, 并在日志里记录
-    val schoolPiles = remember {
-        try {
-            loadSchoolPiles(context)
-        } catch (e: Exception) {
-            android.util.Log.e("EvCharge", "读取 school_piles.json 失败", e)
-            emptyList()
-        }
-    }
+    // 全校充电桩的名单(1.3.1 起在服务器上维护): 这里是本机存着的上一次取到的那一份, 每次冷启动向服务器要一次
+    // (loadSchoolPiles)。还没有取到过时是空的, 全校页上写明原因并给"重试"
+    val storedPiles = remember { store.loadSchoolPiles() }
+    var schoolPiles by remember { mutableStateOf(storedPiles?.second ?: emptyList()) }
+    var schoolPilesVersion by remember { mutableStateOf(storedPiles?.first ?: "") }
+    var schoolPilesAt by remember { mutableStateOf(store.schoolPilesAt) }        // 手里这份名单是什么时候取到的(0 = 还没有取到过)
+    var schoolPilesError by remember { mutableStateOf<String?>(null) }
+    var schoolPilesRetrying by remember { mutableStateOf<String?>(null) }
+    var loadingPiles by remember { mutableStateOf(false) }
 
     fun reload() {
         stations.clear()
@@ -402,6 +402,38 @@ fun App() {
         }
     }
 
+    /** 向服务器取一次全校名单。带着本机存着的版本去问: 没有变(304)只更新时间; 变了就换成本机的新名单。
+     *  没有配置服务器地址时不取(全校页上另外写明)。失败的原因留在 schoolPilesError, 全校页上写明并可以重试 */
+    fun loadSchoolPiles() {
+        if (loadingPiles) return
+        if (store.relayUrl.isEmpty()) {
+            schoolPilesError = null
+            return
+        }
+        loadingPiles = true
+        schoolPilesError = null
+        schoolPilesRetrying = null
+        scope.launch {
+            try {
+                val got = Api.fetchSchoolPiles(store.relayUrl, schoolPilesVersion,
+                    Api.RetryListener { n, wait, why -> schoolPilesRetrying = retryLine(n, wait, why) })
+                if (got != null) {                 // null = 没有变(304)
+                    schoolPiles = got.piles
+                    schoolPilesVersion = got.version
+                    store.saveSchoolPiles(got.version, got.piles)
+                }
+                schoolPilesAt = System.currentTimeMillis()
+                store.schoolPilesAt = schoolPilesAt
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                schoolPilesError = e.message ?: "取全校名单失败"
+            }
+            schoolPilesRetrying = null
+            loadingPiles = false
+        }
+    }
+
     /** 打开记录页面: 用户站在这台桩旁边, 用手机当时的位置记为它的位置 */
     fun startRecording(t: RecTarget) { recording = t }
 
@@ -521,6 +553,8 @@ fun App() {
         store.clearCredentials()      // 1.2.x 及更早的版本在本机存过平台令牌: 升级后清掉
         // 现场记录另外去取, 不耽误状态刷新(服务器连不上时要等重试结束才报失败)
         launch { loadFixes() }
+        // 全校名单也是另外去取: 没有变时服务器只回 304
+        loadSchoolPiles()
         // App 更新: 清掉已经装上的旧版本留下的安装包, 并自动查一次有没有新版本
         // (每个进程只查一次; 没有配置服务器地址时不查; 查不成的原因记在设置页里)
         Updater.init(context)
@@ -630,24 +664,22 @@ fun App() {
                         )
                     }
                 }
-                if (schoolPiles.isNotEmpty()) {
-                    // 全校充电桩入口: 名单预置在安装包里, 点开查看每一台的空闲数
-                    Surface(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
-                            .clickable { locateFailure = null; showSchool = true },
-                        shape = RoundedCornerShape(12.dp),
-                        color = FreeBg,
+                // 全校充电桩入口: 名单在服务器上维护(1.3.1 起), 点开查看每一台的空闲数; 名单还没有取到时页面上写明原因
+                Surface(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+                        .clickable { locateFailure = null; showSchool = true },
+                    shape = RoundedCornerShape(12.dp),
+                    color = FreeBg,
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Filled.Place, contentDescription = null, tint = FreeFg)
-                            Spacer(Modifier.width(8.dp))
-                            Text("全校充电桩", color = FreeFg, fontWeight = FontWeight.Bold,
-                                modifier = Modifier.weight(1f))
-                            Text("${schoolPiles.size} 台", color = FreeFg, fontSize = 13.sp)
-                        }
+                        Icon(Icons.Filled.Place, contentDescription = null, tint = FreeFg)
+                        Spacer(Modifier.width(8.dp))
+                        Text("全校充电桩", color = FreeFg, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f))
+                        if (schoolPiles.isNotEmpty()) Text("${schoolPiles.size} 台", color = FreeFg, fontSize = 13.sp)
                     }
                 }
                 if (stations.isEmpty()) {
@@ -693,6 +725,11 @@ fun App() {
         if (showSchool) {
             SchoolScreen(
                 piles = schoolPiles,
+                pilesLoading = loadingPiles,
+                pilesRetrying = schoolPilesRetrying,
+                pilesError = schoolPilesError,
+                pilesAt = schoolPilesAt,
+                onRetryPiles = { loadSchoolPiles() },
                 myGids = stations.mapNotNull { it.station.gid }.toSet(),
                 loadOverview = { onRetry ->
                     schoolRequest(onRetry) { Api.nearbyOverview(store.relayUrl, schoolPiles.map { it.gid }, it) }
@@ -761,6 +798,7 @@ fun App() {
         tokenExpired = false
         showSettings = false
         refreshAll()
+        loadSchoolPiles()          // 换了服务器地址: 名单也按新地址取一次
     }
 
     if (showAdd) AddStationDialog(store, onDone = { qrcode ->

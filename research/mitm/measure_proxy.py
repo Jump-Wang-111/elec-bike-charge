@@ -2,7 +2,8 @@
 """从本机经公网网关实测令牌服务的代理接口(2026-11-30): App 以后就是这样查询的。只做只读查询(单桩实时状态、全校页概况), 不写任何东西。
 
 每一轮: 问 3 台桩的实时状态, 再问两次全校页概况(第二次多半在服务器 10 秒缓存之内)。
-记录每个请求的用时、HTTP 状态码、平台的 code、概况返回了几台。最后核对概况返回的正好是 App 名单里的 52 台。
+记录每个请求的用时、HTTP 状态码、平台的 code、概况返回了几台。最后核对概况返回的正好是名单(research/school_piles.json)里的那些台,
+只除开放在默认位置的那几台(平台的"附近设备"查询不返回它们, 见下面 AT_DEFAULT 的说明; 2026-12-02 实测 55 台里缺 3 台)。
 密钥从本机不入库的 research/mitm/_server_token_store.py 里读, 不打印、不写进任何输出。
 请求走同一条连接(服务器支持保持连接), 建连接和等应答的超时和 App 一样(5 秒 / 15 秒)。
 
@@ -28,9 +29,13 @@ if not m:
     print('读不到密钥: research/mitm/_server_token_store.py 里没有 ACCESS_KEY')
     sys.exit(2)
 K = m.group(1)
-PILES = json.load(open(os.path.join(ROOT, 'android', 'app', 'src', 'main', 'assets', 'school_piles.json'), encoding='utf-8'))
+PILES = json.load(open(os.path.join(ROOT, 'research', 'school_piles.json'), encoding='utf-8'))
 GIDS = [p['gid'] for p in PILES]
-assert len(GIDS) == 52 and len(set(GIDS)) == 52, len(GIDS)
+assert GIDS and len(set(GIDS)) == len(GIDS), len(GIDS)      # 名单在服务器上维护(1.3.1 起), 台数以 research/school_piles.json 为准
+# 服务器取概况用的是平台的"附近设备"查询(校园中心 1.5 公里)。名单里放在默认位置的学校中心的那几台, 平台登记的坐标不在校园里,
+# 这个查询不返回它们(2026-12-02 实测: 55 台里缺 3 台, 正是这三台)。所以概况"应当返回的"= 名单里除这几台之外的
+AT_DEFAULT = [p for p in PILES if (p['lat'], p['lng']) == (39.960, 116.316)]
+EXPECT_GIDS = sorted(set(GIDS) - {p['gid'] for p in AT_DEFAULT})
 
 
 class Conn:
@@ -92,8 +97,10 @@ for rnd in range(1, ROUNDS + 1):
         if o and code == 200:
             got = sorted(e.get('GID') for e in o['platform'].get('data', {}).get('deviceList', []))
             pc = o['platform'].get('code')
-            desc = '返回 %d 台%s' % (len(got), '' if o.get('cached') is None else ', 服务器 %s 秒前取的回答' % o.get('cached'))
-            ok = pc == '00' and got == sorted(GIDS)
+            lack = [p['name'] for p in PILES if p['gid'] not in got]
+            desc = '返回 %d 台%s%s' % (len(got), '' if o.get('cached') is None else ', 服务器 %s 秒前取的回答' % o.get('cached'),
+                                    '' if not lack else ', 没返回 %d 台: %s' % (len(lack), '、'.join(lack)))
+            ok = pc == '00' and got == EXPECT_GIDS
         else:
             pc, desc, ok = None, note, False
         bad += not ok

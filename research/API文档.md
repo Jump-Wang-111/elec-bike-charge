@@ -144,6 +144,16 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 | `POST /platform/getChargingBikeByQrCode.do?key=` | App 扫码查设备：请求体 `qrCodeType=device&qrCode=<16 位设备号>` |
 | `POST /platform/getNearDevice.do?key=` | App 取全校页概况：请求体 `gids=<设备编号,逗号分开>`（最多 300 个）。只返回这些设备 |
 | `GET /platform/stats?key=` | 代理接口的计数 `{ok, stats: {接口名: 次数, platform_calls, errors}}`，不含来源地址 |
+| `GET /piles?key=` | 返回全校充电桩的名单 `{ok, version, count, piles: [{gid, name, lat, lng, address}]}`（1.3.1 起的 App 用，名单在服务器上维护） |
+
+全校名单接口（2026-12-02 起部署，1.3.1 的 App 用）的规则：
+- 名单文件是 `/opt/evcharge/school_piles.json`，仓库里的正本是 `research/school_piles.json`，用 `mitm/publish_piles.py` 发布（替换文件，不用重启服务）。
+- `version` 是名单文件内容的 SHA-256。请求带 `If-None-Match: "<version>"` 而名单没有变时回 304（没有正文）。
+- 文件不存在、读不出来或核对不过时回 503，`msg` 里写明原因，不拿旧名单顶替。403 密钥不对；计入限速；不逐条记日志。
+- 名单的规则（`mitm/piles_rules.py`，服务、发布工具、自检共用这一份）：UTF-8 的 JSON 数组，1–300 项，按名称排序；
+  每项恰好五个字段 `gid`（16 位大写十六进制，不重复）、`name`（非空、无首尾空格、最多 60 字）、`lat`、`lng`（数字，且在校园范围内：
+  纬度 39.9535–39.9668、经度 116.3080–116.3240）、`address`（可为空，最多 200 字）。
+- 平台的"附近设备"查询不返回学校所有的桩，名单不能靠它自动生成（契约文档第二十六节）。
 
 代理接口（2026-11-30 起部署，1.3.0 的 App 用）的规则：
 - 只开放上面三个只读接口。App 只带业务字段；`openId`、`timestamp` 由服务器填，令牌不经过 App。
@@ -189,7 +199,7 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 - `mitm/fetch_devices.py` - 服务器定时任务用的位置表拉取脚本（每页请求前重读令牌）
 - `mitm/selftest_fetch_devices.py` - 拉取脚本的本地回归（模拟平台，不联网）
 - `mitm/patch_token_store.py`、`mitm/patch_token_store_gids.py`、`mitm/patch_token_store_fixes.py` - 给服务器上的令牌服务就地加接口（/devices、按编号过滤、/fix 与 /fixes）
-- `mitm/selftest_token_store.py` - 令牌服务的本地回归（七个补丁 + 接口行为，254 项；`--without-proxy` 是不打、不测代理接口的模式，200 项）
+- `mitm/selftest_token_store.py` - 令牌服务的本地回归（八个补丁 + 接口行为，291 项；`--without-proxy` 是不打、不测代理接口和名单接口的模式，200 项）
 - `mitm/fixes_tool.py` - 在服务器上列出、删除现场记录的桩位置
 - `mitm/deploy_fixes.sh` - 部署 /fix 与 /fixes（不带参数只核对，--run 执行）
 - `mitm/patch_token_store_app.py` - 给令牌服务就地加 /app/latest 与 /app/apk（App 更新）
@@ -201,18 +211,21 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 - `mitm/selftest_push.py` - 推送、确认、重试的本地回归（74 项，模拟的令牌服务）
 - `mitm/watch_next.sh` - 等下一次换令牌并看结果
 - `mitm/patch_token_store_keepalive.py`、`mitm/patch_token_store_nodelay.py`、`mitm/patch_token_store_proxy.py` - 给令牌服务就地打开保持连接、关掉 Nagle、加代理接口
-- `mitm/deploy_proxy.sh` - 分三步部署上面三个补丁（不带参数只核对，`--run` 执行，`--verify` 只验证）
+- `mitm/deploy_proxy.sh` - 分步部署上面三个补丁和下面的名单接口补丁（`keepalive|nodelay|proxy|piles`；不带参数只核对，`--run` 执行，`--verify` 只验证）
+- `mitm/patch_token_store_piles.py`、`mitm/piles_rules.py` - 给令牌服务就地加全校名单接口 `GET /piles`；名单的规则（服务、发布工具、自检共用，装在 /opt/mitm）
+- `mitm/publish_piles.py` - 把 `research/school_piles.json` 发布到服务器（本机核对、和服务器上现在的名单比较、上传后服务器再核对、原子替换、验证；不带 `--run` 只核对）
 - `mitm/measure_keepalive.py`、`mitm/measure_proxy.py` - 从本机经公网实测保持连接和代理接口（只读）
-- `_fix/test_server.py` - 本机的测试用令牌服务：打全部七个补丁，同一个进程里带一个模拟的充电桩平台（`mock_platform.py`）
+- `_fix/test_server.py` - 本机的测试用令牌服务：打全部八个补丁，同一个进程里带一个模拟的充电桩平台（`mock_platform.py`）
 - `_fix/mock_platform.py` - 模拟的充电桩平台：只实现 App 用到的三个接口，可以按控制文件制造故障，记录收到的每个请求
 - `_fix/fault_proxy.py` - 夹在模拟器和测试服务之间的转发器，按控制文件让请求失败（502/503/504/429、断开、挂着不回、截断、拒绝连接）
-- `_fix/retry_test.py` - 在模拟器上验证 App 的查询经由服务器和重试规则（11 个场景、49 项）
+- `_fix/retry_test.py` - 在模拟器上验证 App 的查询经由服务器、重试规则和全校名单（15 个场景）
 - `_fix/real_server_test.py` - 在模拟器上对真实服务器做端到端测试（只读）
 - `_fix/real_update_test.py` - 在模拟器上走一遍 App 内更新（装旧版，经真实服务器下载安装包装成新版）
 - `mitm/iptables.sh` - 服务器上的防火墙规则脚本（线上叫 `/usr/local/sbin/evcharge-iptables.sh`）：重定向发往平台的连接，并禁止代理程序去连 8080 端口
 - `mitm/deploy_harden.sh`、`mitm/verify_harden.sh`、`mitm/inspect_harden.sh` - 代理程序加固（只监听本机、不许连自己的 8080）的部署、验证、部署前检查
 - `mitm/dump_nearby.sh` - 在服务器上向平台查一次学校周边 1.5 公里内的设备（输出给下一个脚本用）
-- `gen_school_piles.py` - 从上面的查询结果里选出学校的桩，生成 App 的预置名单 `assets/school_piles.json`
+- `gen_school_piles.py` - 把上面查询结果里的候选和仓库里的名单 `research/school_piles.json` 比较，报告哪些可以加、哪些名单里有而平台没返回
+- `school_piles.json` - 全校充电桩的名单，服务器上维护的那一份的正本（1.3.1 起不再打包进安装包）
 - `maptiles/build_campus_tiles.py` - 生成 App 内嵌离线地图的瓦片包（campus_v2.mbtiles），仅限自用
 - `_sort/expect.py`、`_sort/compare.py`、`_sort/collect_school.py` - 独立计算"按距离排序"应有的结果, 并与模拟器上 App 显示的逐行比对
   (`expect.py`、`check_gcj.py`、`pairs.py`、`dist_check.py` 需要第三方实现, 放在本目录的 `pylib` 里, 下载方法写在脚本开头)

@@ -4,7 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** 本地持久化：桩列表 + 服务器地址 + 上一次取到的现场记录的桩位置 */
+/** 本地持久化：桩列表 + 服务器地址 + 上一次取到的现场记录的桩位置 + 上一次取到的全校名单 */
 class Store(context: Context) {
     private val sp = context.getSharedPreferences("evcharge", Context.MODE_PRIVATE)
 
@@ -44,6 +44,34 @@ class Store(context: Context) {
     var fixName: String
         get() = sp.getString("fixName", "") ?: ""
         set(v) = sp.edit().putString("fixName", v).apply()
+
+    // ------- 全校充电桩的名单(1.3.1 起在服务器上维护)。本机存一份上一次取到的, 每次冷启动向服务器要一次 -------
+    /** 本机存着的那一份: 版本和名单。还没有取到过时返回 null; 读不出来时也当作还没有取到过(日志里记下原因),
+     *  下一次向服务器要完整的——版本和名单存在一起, 所以不会出现"名单坏了却还拿着旧版本去问、服务器回 304" */
+    fun loadSchoolPiles(): Pair<String, List<SchoolPile>>? {
+        val text = sp.getString("schoolPiles", null) ?: return null
+        return try {
+            val o = JSONObject(text)
+            val version = o.getString("version")
+            version to parseSchoolPileArray(o.getJSONArray("piles").toString())
+        } catch (e: Exception) {
+            android.util.Log.w("EvCharge", "本机存的全校名单读不出来, 当作还没有取到过", e)
+            null
+        }
+    }
+
+    fun saveSchoolPiles(version: String, piles: List<SchoolPile>) {
+        val a = JSONArray()
+        piles.forEach { p ->
+            a.put(JSONObject().put("gid", p.gid).put("name", p.name).put("lat", p.lat).put("lng", p.lng).put("address", p.address))
+        }
+        sp.edit().putString("schoolPiles", JSONObject().put("version", version).put("piles", a).toString()).apply()
+    }
+
+    /** 本机那份名单是什么时候取到的(之后每次服务器确认没有变时也更新); 0 = 还没有取到过 */
+    var schoolPilesAt: Long
+        get() = sp.getLong("schoolPilesAt", 0L)
+        set(v) = sp.edit().putLong("schoolPilesAt", v).apply()
 
     // ------- App 更新 -------
     /** 用户点过"暂不更新"的那个版本的版本号(0 = 没有)。这个版本不在首页提示; 出了更新的版本会再提示 */

@@ -165,7 +165,7 @@ def draw(places, rows, out):
 def main():
     osm_path = sys.argv[1]
     from osm_campus import wgs2gcj, rings, inside
-    piles = json.load(open(os.path.join(ROOT, 'android', 'app', 'src', 'main', 'assets', 'school_piles.json'), encoding='utf-8'))
+    piles = json.load(open(os.path.join(ROOT, 'research', 'school_piles.json'), encoding='utf-8'))
     places, regeo = load_places(), load_regeo()
     need = set(pid for _, pid, _, _ in RULES)
     if need - set(places):
