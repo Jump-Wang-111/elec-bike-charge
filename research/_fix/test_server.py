@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""本机的测试用令牌服务: 用九个补丁把令牌服务打成一份可运行的版本, 在本机前台运行(端口 18734, 测试密钥),
+"""本机的测试用令牌服务: 用十个补丁把令牌服务打成一份可运行的版本, 在本机前台运行(端口 18734, 测试密钥),
 并在同一个进程里带上一个模拟的充电桩平台(research/_fix/mock_platform.py, 端口 18736)。
 模拟器里的 App 把服务器地址设成 http://10.0.2.2:18734/?key=selftest-key-0123456789 之后, 它的查询和上传都落在这个服务上,
 不会碰真实服务器, 也不会碰真实的平台: App 的查询经这个服务的代理接口转到模拟的平台。
@@ -30,7 +30,7 @@ TEST_KEY = 'selftest-key-0123456789'
 WORK = os.path.join(tempfile.gettempdir(), 'evcharge_test_service').replace('\\', '/')
 PATCHES = ('patch_token_store.py', 'patch_token_store_gids.py', 'patch_token_store_fixes.py', 'patch_token_store_app.py',
            'patch_token_store_keepalive.py', 'patch_token_store_nodelay.py', 'patch_token_store_proxy.py', 'patch_token_store_piles.py',
-           'patch_token_store_byid.py')
+           'patch_token_store_byid.py', 'patch_token_store_logmask.py')
 LIST = os.path.join(ROOT, 'research', 'school_piles.json')        # 全校名单: 仓库里的正本, 启动时抄一份到运行目录
 DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))     # 一律直连, 不看代理设置
 

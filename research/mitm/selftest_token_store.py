@@ -1,10 +1,11 @@
 """本地演练(不连服务器): 用服务器版 token_store.py 的一份拷贝, 验证
-  1. 九个补丁脚本能依次打上: 先增加 GET /devices 接口(patch_token_store.py), 再给它增加按设备编号过滤
+  1. 十个补丁脚本能依次打上: 先增加 GET /devices 接口(patch_token_store.py), 再给它增加按设备编号过滤
      (patch_token_store_gids.py), 再增加现场记录的桩位置 POST /fix 和 GET /fixes(patch_token_store_fixes.py),
      再增加 App 更新的 GET /app/latest 和 GET /app/apk(patch_token_store_app.py), 再打开保持连接
      (patch_token_store_keepalive.py), 再关掉 Nagle(patch_token_store_nodelay.py), 再增加 App 经由令牌服务查询平台的接口
      (patch_token_store_proxy.py), 再增加全校名单的 GET /piles(patch_token_store_piles.py), 再加概况补查和扫码接受插口码
-     (patch_token_store_byid.py)。每个补丁都只新增行, 不删除也不改动原有任何一行; 重复执行是幂等的
+     (patch_token_store_byid.py), 最后修日志脱敏的缺陷(patch_token_store_logmask.py: 密钥不在第一个参数位置时也打码)。
+     每个补丁都只新增行, 不删除也不改动原有任何一行; 重复执行是幂等的
   2. 打完补丁的服务: /devices 的行为(整张表、按编号过滤、各种错误情况), 以及原有接口没有被改坏
   3. /fix 与 /fixes: 检查(编号、范围、精度、名字、请求体大小)、分组(一组、两组、并列取先记录的、与上传先后无关)、
      名字的整理和排列、文件(临时文件不残留、损坏、写盘失败、100 条上限)、维护工具 fixes_tool.py、
@@ -20,7 +21,7 @@
   7. 概况补查: 名单上有、附近回答里没有的设备按编号逐台查并进概况(换算的几项、离线、别的错误不并进去、单桩状态问不成时
      附近的设备照常返回、缓存内共用、上限、名单读不出来时不补查、附近回答里有的不重复查、计数); 扫码接口接受插口码 channel
 用法: python -I mitm/selftest_token_store.py [源文件] [--without-proxy]
-     源文件默认是 mitm/_server_token_store.py(九个补丁都没打的版本, 含密钥, 仅本地使用)。
+     源文件默认是 mitm/_server_token_store.py(十个补丁都没打的版本, 含密钥, 仅本地使用)。
      也可以给一份线上文件的拷贝(已带前几个补丁): 此时那几个补丁应报告 already patched, 其余正常打上。
      在服务器上部署之前, 就是用线上文件的副本来跑一遍。
      --without-proxy: 不打代理接口的补丁, 也不测代理接口。单独部署"保持连接"补丁时用(那一步线上的文件没有代理接口)。
@@ -55,13 +56,15 @@ KEY = 'selftest-key-0123456789'
 # 每个补丁预期新增的行数
 ADDED = {'patch_token_store.py': 18, 'patch_token_store_gids.py': 20, 'patch_token_store_fixes.py': 212,
          'patch_token_store_app.py': 133, 'patch_token_store_keepalive.py': 61, 'patch_token_store_nodelay.py': 1,
-         'patch_token_store_proxy.py': 212, 'patch_token_store_piles.py': 66, 'patch_token_store_byid.py': 65}
+         'patch_token_store_proxy.py': 212, 'patch_token_store_piles.py': 66, 'patch_token_store_byid.py': 65,
+         'patch_token_store_logmask.py': 2}
 # 每个补丁打上之后, 文件里一定有、打之前一定没有的一串字符(用来判断是不是已经打过)
 SENTINEL = {'patch_token_store.py': 'DEVICES_FILE', 'patch_token_store_gids.py': 'def _query',
             'patch_token_store_fixes.py': 'FIXES_FILE', 'patch_token_store_app.py': 'APP_DIR',
             'patch_token_store_keepalive.py': 'protocol_version = "HTTP/1.1"',
             'patch_token_store_nodelay.py': 'disable_nagle_algorithm = True', 'patch_token_store_proxy.py': '_proxy_handle',
-            'patch_token_store_piles.py': 'PILES_FILE', 'patch_token_store_byid.py': 'BYID_MAX'}
+            'patch_token_store_piles.py': 'PILES_FILE', 'patch_token_store_byid.py': 'BYID_MAX',
+            'patch_token_store_logmask.py': '([?&]key=)'}
 # 上传类检查用的桩编号(都是预置名单里真实的编号); 基准点在信息科技实验楼南侧
 G1, G2, G3 = 'FFFF000102078890', 'FFFF000102079310', 'FFFF000102108484'
 G4, G5, G6, G0 = 'FFFF000102075629', 'FFFF000102079077', 'FFFF000102124018', 'FFFF000000000000'
@@ -1087,10 +1090,16 @@ def main():
                   '代理: /platform/stats 的计数: 每个接口的次数、向平台问的次数(等于模拟平台收到的次数)、没问成的次数', str(st))
             c, o = pj('GET', PS)
             check(c == 403, '代理: /platform/stats 没带密钥回 403', str(c))
+            # 密钥的位置: 不在第一个参数位置(部署脚本的验证段这样发过, 2026-12-02 之前会原样进日志)、在第一个位置但后面还有参数
+            http('GET', base + '/devices?gids=' + G1 + '&key=' + KEY)
+            http('GET', base + '/fixes?key=' + KEY + '&x=1')
             svc.stop()                                   # 让日志写盘
             log = open(log_file, 'rb').read().decode('utf-8', 'replace')
             check('/platform/' not in log, '代理: 日志里没有代理接口的请求(不记来源地址和时间)', log[-300:] if '/platform/' in log else '')
             check('GET /token' in log and 'GET /ping' in log, '其他接口照旧逐条记日志', '')
+            check(KEY not in log and '/devices?gids=' + G1 + '&key=***' in log and '/fixes?key=***' in log,
+                  '日志: 密钥不在第一个参数位置时也打码(路径和别的参数照旧记); 整个过程记下的日志里没有密钥',
+                  '' if KEY not in log else '日志里有密钥: ' + str([l[:80] for l in log.splitlines() if KEY in l][:2]))
             check('Request timed out' not in log, '空闲的保持连接被关掉时不记日志', '')
             svc = Service(run2, tmp, env={'EV_PLATFORM_CONF': conf}, log=log_file)
             check(svc.up, '代理: 再换一个新实例(查限速)', svc.why_down())

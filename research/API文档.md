@@ -175,6 +175,8 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
   单桩状态接口要带运营商编号，固定用 100664；一次最多补查 20 台；名单读不出来时不补查。补查的结果和附近的回答一起缓存 10 秒。
   实测从外面问：56 台（其中补查 4 台）第一次 3.4–4.3 秒，10 秒内再问 51–135 毫秒。
 - 扫码查设备的 `qrCodeType` 只认小写的 `device`、`channel`，别的回 400。
+- 日志脱敏（2026-12-02 起，`mitm/patch_token_store_logmask.py`）：逐条记日志的接口，请求行里任何位置的 `key=` 后面的值都换成 `***`；
+  之前只处理密钥在第一个参数位置的请求。
 - 代理接口不逐条记日志，只计数。平台的接口地址从 `/opt/evcharge/platform.json` 现读（见契约文档第二十二节）。
 
 `/fix` 的检查和分组规则、存储、维护工具见《事故复盘与机制契约.md》第十八节。
@@ -210,7 +212,7 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 - `mitm/fetch_devices.py` - 服务器定时任务用的位置表拉取脚本（每页请求前重读令牌）
 - `mitm/selftest_fetch_devices.py` - 拉取脚本的本地回归（模拟平台，不联网）
 - `mitm/patch_token_store.py`、`mitm/patch_token_store_gids.py`、`mitm/patch_token_store_fixes.py` - 给服务器上的令牌服务就地加接口（/devices、按编号过滤、/fix 与 /fixes）
-- `mitm/selftest_token_store.py` - 令牌服务的本地回归（九个补丁 + 接口行为，318 项；`--without-proxy` 是不打、不测代理接口、名单接口和补查的模式，200 项）
+- `mitm/selftest_token_store.py` - 令牌服务的本地回归（十个补丁 + 接口行为，324 项；`--without-proxy` 是不打、不测代理接口、名单接口和补查的模式，205 项）
 - `mitm/fixes_tool.py` - 在服务器上列出、删除现场记录的桩位置
 - `mitm/deploy_fixes.sh` - 部署 /fix 与 /fixes（不带参数只核对，--run 执行）
 - `mitm/patch_token_store_app.py` - 给令牌服务就地加 /app/latest 与 /app/apk（App 更新）
@@ -222,12 +224,13 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 - `mitm/selftest_push.py` - 推送、确认、重试的本地回归（74 项，模拟的令牌服务）
 - `mitm/watch_next.sh` - 等下一次换令牌并看结果
 - `mitm/patch_token_store_keepalive.py`、`mitm/patch_token_store_nodelay.py`、`mitm/patch_token_store_proxy.py` - 给令牌服务就地打开保持连接、关掉 Nagle、加代理接口
-- `mitm/deploy_proxy.sh` - 分步部署上面三个补丁和下面的名单接口、补查两个补丁（`keepalive|nodelay|proxy|piles|byid`；不带参数只核对，`--run` 执行，`--verify` 只验证）
+- `mitm/deploy_proxy.sh` - 分步部署上面三个补丁和下面的名单接口、补查、日志打码三个补丁（`keepalive|nodelay|proxy|piles|byid|logmask`；不带参数只核对，`--run` 执行，`--verify` 只验证）
 - `mitm/patch_token_store_piles.py`、`mitm/piles_rules.py` - 给令牌服务就地加全校名单接口 `GET /piles`；名单的规则（服务、发布工具、自检共用，装在 /opt/mitm）
 - `mitm/publish_piles.py` - 把 `research/school_piles.json` 发布到服务器（本机核对、和服务器上现在的名单比较、上传后服务器再核对、原子替换、验证；不带 `--run` 只核对）
 - `mitm/patch_token_store_byid.py` - 给令牌服务加概况补查（名单上有、附近查询没有返回的设备按编号逐台查并进概况）和扫码接口接受插口码；要在名单补丁之后装
+- `mitm/patch_token_store_logmask.py` - 修日志脱敏的缺陷：密钥不在第一个参数位置时也打码（只加两行；不改变记什么）
 - `mitm/measure_keepalive.py`、`mitm/measure_proxy.py` - 从本机经公网实测保持连接和代理接口（只读）
-- `_fix/test_server.py` - 本机的测试用令牌服务：打全部九个补丁，同一个进程里带一个模拟的充电桩平台（`mock_platform.py`）
+- `_fix/test_server.py` - 本机的测试用令牌服务：打全部十个补丁，同一个进程里带一个模拟的充电桩平台（`mock_platform.py`）
 - `_fix/mock_platform.py` - 模拟的充电桩平台：只实现 App 用到的三个接口，可以按控制文件制造故障，记录收到的每个请求
 - `_fix/fault_proxy.py` - 夹在模拟器和测试服务之间的转发器，按控制文件让请求失败（502/503/504/429、断开、挂着不回、截断、拒绝连接）
 - `_fix/retry_test.py` - 在模拟器上验证 App 的查询经由服务器、重试规则和全校名单（15 个场景）

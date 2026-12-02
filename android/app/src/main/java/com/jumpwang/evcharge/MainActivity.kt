@@ -508,7 +508,8 @@ fun App() {
         )
         list.add(s)
         store.saveStations(list)
-        reload()
+        // 只把新卡片加到列表末尾, 不重建整个列表(2026-12-03; 之前这里调 reload(), 其他卡片的状态会被清空, 要再点一次刷新)
+        stations.add(StationUiState(s))
         refreshOne(s.id)
     }
 
@@ -811,9 +812,9 @@ fun App() {
         )
         list.add(s)
         store.saveStations(list)
-        reload()
+        stations.add(StationUiState(s))     // 同 addSchoolPile: 不重建列表(原来这里 reload() 之后全部卡片重新查一遍), 只刷新新加的这一张
         showAdd = false
-        refreshAll()
+        refreshOne(s.id)
     }, onDismiss = { showAdd = false })
 
     renaming?.let { s ->

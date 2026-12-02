@@ -3,8 +3,9 @@
 前提: 模拟器已启动, 装着要测的版本(先用 pm path 确认在); 本机的测试用令牌服务(research/_fix/test_server.py)在运行。
 每次重开模拟器之后, 只跑后面几步之前要先 `python -I research/_sort/mock.py setup`(模拟定位来源不会跨重启保留),
 否则排序用的不是指定的位置, 距离会和独立计算对不上。
-  python -I research/_upd/regress.py prepare   App 的服务器地址指向测试服务; 授予定位权限; 给测试服务写一份位置表(用仓库里的名单 research/school_piles.json, 测试服务把它当服务器上的名单);
-                                              重建模拟定位来源; 从全校页加入 3 台桩(首页预置的桩没有编号和坐标, 排不了序)
+  python -I research/_upd/regress.py prepare   App 的设置换成只有服务器地址(指向测试服务, 首页回到预置的 4 台桩); 授予定位权限; 给测试服务写一份位置表(用仓库里的名单 research/school_piles.json, 测试服务把它当服务器上的名单);
+                                              重建模拟定位来源; 从全校页加入 3 台桩(首页预置的桩没有编号和坐标, 排不了序);
+                                              加入前后核对首页原有卡片的状态和"更新于"时间都没有变(2026-12-03 起)
   python -I research/_upd/regress.py school    全校页按距离排序, 全部行与独立计算逐行比对
   python -I research/_upd/regress.py home      首页按距离排序, 与独立计算比对(要在 school 之后跑: 那时首页的桩才排得到屏幕上方)
   python -I research/_upd/regress.py record    记录位置: 定位、上传, 核对测试服务里有这条记录
@@ -25,11 +26,14 @@ import sys
 import tempfile
 import time
 import urllib.request
+from xml.sax.saxutils import escape
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(ROOT, 'research', '_fix'))
 import drive                                       # noqa: E402
+import prefs                                       # noqa: E402
 
 RELAY = 'http://10.0.2.2:18734/?key=selftest-key-0123456789'
 KEY = 'selftest-key-0123456789'
@@ -88,6 +92,23 @@ def row_nodes():
     return out
 
 
+def home_cards():
+    """首页屏幕上每张卡片此刻显示的: {名称: '状态 | 更新于 HH:MM:SS'}(没有显示出状态时状态那一段是 '')。
+    卡片每刷新一次"更新于"就变, 所以用它判断加入桩前后原有卡片有没有被重新查询"""
+    ns = drive.nodes()
+    out = {}
+    ys = sorted(n[3] for n in ns if n[1] == '刷新')
+    for i, y in enumerate(ys):
+        y2 = ys[i + 1] if i + 1 < len(ys) else y + 700
+        region = [n2 for n2 in ns if y - 80 <= n2[3] < y2 - 80 and n2[0]]
+        name = region[0][0] if region else ''
+        st = next((n2[0] for n2 in region if n2[0].startswith(('空闲 ', '满员 '))), '')
+        upd = next((n2[0] for n2 in region if n2[0].startswith('更新于 ')), '')
+        if name:
+            out[name] = '%s | %s' % (st, upd)
+    return out
+
+
 def prepare():
     print('== 准备')
     # 刚装上的 App 还没有设置文件: 先启动一次, 等它建出来(2026-11-30 卸载重装之后直接跑, set-relay 读不到文件, 地址没设上)
@@ -98,8 +119,11 @@ def prepare():
                 break
             time.sleep(0.5)
         drive.stop()
-    rc, out = run('research/_fix/prefs.py', 'set-relay', RELAY)
-    report(rc == 0, 'App 的服务器地址指向测试服务', '' if rc == 0 else out[-160:])
+    # 设置整个换成只有服务器地址(指向测试服务): 首页回到预置的 4 台桩(之前几轮加进来的桩不在了, 全校页最上面几行才加得进去),
+    # 下次启动 App 重新预置这 4 台
+    drive.stop()
+    prefs.write('<?xml version="1.0" encoding="utf-8" standalone="yes" ?>\n<map>\n    <string name="relayUrl">%s</string>\n</map>\n' % escape(RELAY))
+    report('relayUrl' in prefs.read(), 'App 的设置换成了只有服务器地址(指向测试服务), 首页回到预置的 4 台桩')
     # 定位权限: 刚装上的 App 没有这个权限, 一排序系统就弹询问, 脚本会一直等。这里直接授予(权限询问本身的测试见以前的记录)
     drive.sh('pm', 'grant', drive.PKG, 'android.permission.ACCESS_COARSE_LOCATION')
     drive.sh('pm', 'grant', drive.PKG, 'android.permission.ACCESS_FINE_LOCATION')
@@ -118,6 +142,14 @@ def prepare():
     report(ok, 'App 在前台', '%.1f 秒 %s' % (time.time() - t0, drive.version()))
     ok = ok and drive.wait_text('全校充电桩', 30)
     report(ok, '首页显示出来')
+    # 2026-12-03 起"加入我的桩"不再重建卡片列表(App 1.3.3; 之前加入之后其他卡片的状态会被清空): 加入之前记下原有卡片的状态, 加入之后对照
+    before = {}
+    for _ in range(40):
+        before = home_cards()
+        if len(before) >= 2 and all(v.split(' | ')[0] and v.split(' | ')[1] for v in before.values()):
+            break
+        time.sleep(1)
+    report(len(before) >= 2 and all(v.split(' | ')[0] for v in before.values()), '加入之前: 首页原有的卡片都显示出了状态', str(before))
     report(ok and drive.tap('全校充电桩'), '打开全校页')
     time.sleep(3.0)
     added = []
@@ -142,6 +174,15 @@ def prepare():
     report(len(added) == 3, '从全校页加入 3 台桩', '、'.join(added) or '一台也没加进去')
     close_overlay()
     report('com.jumpwang.evcharge' in foreground(), '关掉全校页, 回到首页')
+    after = {}
+    for _ in range(10):                      # 不等任何刷新: 回到首页就读
+        after = home_cards()
+        if all(after.get(k) for k in before):
+            break
+        time.sleep(0.5)
+    same = all(after.get(k) == before[k] for k in before)
+    report(same, '从全校页加入桩之后: 原有卡片的状态还在、"更新于"的时间没变(没有被清空, 也没有重新查询)',
+           '' if same else '%s -> %s' % (before, after))
     return added
 
 

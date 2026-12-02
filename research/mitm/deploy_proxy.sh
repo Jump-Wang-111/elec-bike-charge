@@ -7,6 +7,7 @@
 #              名单改为在服务器上维护, 文件用 publish_piles.py 发布, 可以在这一步之前或之后发
 #   byid       概况补查 + 扫码接口接受插口码(2026-12-02, patch_token_store_byid.py): 名单上有、附近查询没有返回的设备按编号逐台查并进概况;
 #              扫码查设备的 qrCodeType 也接受 channel。要在 piles 之后装, 名单文件要先发布
+#   logmask    修日志脱敏的缺陷(2026-12-02, patch_token_store_logmask.py, 只加两行): 密钥不在第一个参数位置时也打码
 # 分步的原因: 保持连接能不能穿过公网网关, 事先没有实测过。先只装保持连接, 从外面实测通过之后再装后面的;
 # 某一步实测不通过就只回退那一步(回退命令在部署结束时会打印)。
 # 新文件先上传到 /opt/mitm/_staging: 这一步的补丁脚本和 selftest_token_store.py(piles 这一步还有 piles_rules.py)。顺序:
@@ -17,7 +18,7 @@
 # 用法: bash deploy_proxy.sh keepalive           只核对条件, 不做修改
 #       bash deploy_proxy.sh <步骤> --verify     这一步已经装好, 只在服务器本机再验证一遍
 #       bash deploy_proxy.sh keepalive --run     执行
-#       bash deploy_proxy.sh nodelay|proxy|piles|byid 后面几步, 同上
+#       bash deploy_proxy.sh nodelay|proxy|piles|byid|logmask 后面几步, 同上
 set -u
 MODE="${1:-}"
 STG=/opt/mitm/_staging
@@ -30,7 +31,8 @@ case "$MODE" in
   proxy)     PATCH=patch_token_store_proxy.py;     MARK='_proxy_handle'; EXTRA=" patch_token_store_keepalive.py patch_token_store_nodelay.py"; SELFTEST_ARGS="" ;;
   piles)     PATCH=patch_token_store_piles.py;     MARK='PILES_FILE'; EXTRA=" patch_token_store_keepalive.py patch_token_store_nodelay.py patch_token_store_proxy.py"; SELFTEST_ARGS="" ;;
   byid)      PATCH=patch_token_store_byid.py;       MARK='BYID_MAX'; EXTRA=" patch_token_store_keepalive.py patch_token_store_nodelay.py patch_token_store_proxy.py patch_token_store_piles.py"; SELFTEST_ARGS="" ;;
-  *) echo "用法: bash deploy_proxy.sh keepalive|nodelay|proxy|piles|byid [--run]"; exit 1 ;;
+  logmask)   PATCH=patch_token_store_logmask.py;    MARK='([?&]key=)'; EXTRA=" patch_token_store_keepalive.py patch_token_store_nodelay.py patch_token_store_proxy.py patch_token_store_piles.py patch_token_store_byid.py"; SELFTEST_ARGS="" ;;
+  *) echo "用法: bash deploy_proxy.sh keepalive|nodelay|proxy|piles|byid|logmask [--run]"; exit 1 ;;
 esac
 FILES="$PATCH selftest_token_store.py"
 [ "$MODE" = piles ] && FILES="$FILES piles_rules.py"      # 名单的规则文件: 自检要用, 也装到 /opt/mitm(byid 这一步时它已经装在 /opt/mitm, 下面会复制到暂存目录)
@@ -87,6 +89,11 @@ def call(path, method='GET', body=None):
 
 def post(path, **fields):
     return call(path, 'POST', urllib.parse.urlencode(fields).encode())
+
+
+def withkey(path):
+    """给一个可能已经带参数的路径加上密钥, 密钥放在第一个参数的位置(日志脱敏对这种情况最可靠)"""
+    return path.replace('?', '?key=' + K + '&', 1) if '?' in path else path + '?key=' + K
 
 
 k = '?key=' + K
@@ -151,8 +158,19 @@ elif MODE == 'proxy':
           '/platform/stats: 三个接口各记了次数, 向平台至少问了 3 次(概况的最后一次用的是缓存), 没出过错', str(d))
     c_, b = post('/platform/chargingBike.do?key=' + K, GID=G1); check(c_ == 400, '字段不对(缺 operatorId): 400', str(c_))
     for path in ('/fixes', '/devices?gids=' + G1, '/app/latest'):
-        c_, b = call(path + ('&' if '?' in path else '?') + 'key=' + K); o = json.loads(b)
+        c_, b = call(withkey(path)); o = json.loads(b)
         check(c_ == 200 and o.get('ok') is not False, 'GET ' + path.split('?')[0] + ' 照常', str(c_))
+elif MODE == 'logmask':
+    # 日志脱敏。故意把密钥放在第二个参数的位置发一个请求(2026-12-02 之前这样发会把密钥记进日志); 日志本身由下面的 shell 核对
+    c_, b = call('/devices?gids=FFFF000102116557&key=' + K); o = json.loads(b)
+    check(c_ == 200 and o.get('ok') is not False, 'GET /devices(密钥不在第一个参数位置) 照常', str(c_))
+    c_, b = post('/platform/getNearDevice.do?key=' + K, gids='FFFF000102116557'); o = json.loads(b)
+    check(c_ == 200 and o.get('ok') and o['platform'].get('code') == '00', '代理接口照常(全校页概况)', '%d %s' % (c_, o.get('platform', {}).get('code')))
+    for path in ('/fixes', '/app/latest'):
+        c_, b = call(withkey(path)); o = json.loads(b)
+        check(c_ == 200 and o.get('ok') is not False, 'GET ' + path.split('?')[0] + ' 照常', str(c_))
+    c_, b = call('/token' + k); o = json.loads(b)
+    check(c_ == 200 and o.get('ok'), 'GET /token 照常', str(c_))
 elif MODE == 'byid':
     # 概况补查 和 扫码接口接受插口码。名单文件要先发布(补查要知道名单)。插口码用的是 2026-12-02 实测过的第二食堂 2 号插口的码
     check(os.path.exists(PILES_LIVE), '名单文件已经发布(补查要用它)', PILES_LIVE)
@@ -193,7 +211,7 @@ elif MODE == 'byid':
           '/platform/stats: 补查问了平台 %d 次(= 补查到的台数), 没有并不进去的, 没出过错; 向平台至少问了补查 + 附近查询 + 1 次扫码' % len(byid), str(d))
     # 这一步动了 _proxy_overview 和字段检查: 别的接口照常
     for path in ('/fixes', '/devices?gids=' + 'FFFF000102116557', '/app/latest'):
-        c_, b = call(path + ('&' if '?' in path else '?') + 'key=' + K); o = json.loads(b)
+        c_, b = call(withkey(path)); o = json.loads(b)
         check(c_ == 200 and o.get('ok') is not False, 'GET ' + path.split('?')[0] + ' 照常', str(c_))
     c_, b = post('/platform/chargingBike.do?key=' + K, operatorId='100664', GID='FFFF000102116557'); o = json.loads(b)
     check(c_ == 200 and o.get('ok') and o['platform'].get('code') == '00', '代理接口照常(单桩实时状态)', '%d %s' % (c_, o.get('platform', {}).get('code')))
@@ -223,7 +241,7 @@ else:
         print('  信息  名单文件还没有发布: 用 python -I research/mitm/publish_piles.py research/school_piles.json --run 发布')
     # 这一步动了 do_GET 和 log_request: 别的接口照常
     for path in ('/fixes', '/devices?gids=' + 'FFFF000102116557', '/app/latest'):
-        c_, b = call(path + ('&' if '?' in path else '?') + 'key=' + K); o = json.loads(b)
+        c_, b = call(withkey(path)); o = json.loads(b)
         check(c_ == 200 and o.get('ok') is not False, 'GET ' + path.split('?')[0] + ' 照常', str(c_))
     c_, b = post('/platform/chargingBike.do?key=' + K, operatorId='100664', GID='FFFF000102116557'); o = json.loads(b)
     check(c_ == 200 and o.get('ok') and o['platform'].get('code') == '00', '代理接口照常(单桩实时状态)', '%d %s' % (c_, o.get('platform', {}).get('code')))
@@ -232,7 +250,11 @@ PY
   [ $? -eq 0 ] || stop "接口验证有没有通过的项(见上)"
   N=$(journalctl -u token_store --since "$SINCE" --no-pager -o cat | grep -c 'Traceback')
   [ "$N" = 0 ] || stop "日志里(自 $SINCE)有 $N 处 Traceback: journalctl -u token_store --since '$SINCE'"
-  if [ "$MODE" = byid ]; then
+  if [ "$MODE" = logmask ]; then
+    N=$(journalctl -u token_store --since "$SINCE" --no-pager -o cat | grep -c -F -- "$K")
+    [ "$N" = 0 ] || stop "日志里(自 $SINCE)有 $N 行含密钥(密钥不在第一个参数位置的请求没有被打了码)"
+    echo "日志(自 $SINCE)里没有密钥, 也没有 Traceback"
+  elif [ "$MODE" = byid ]; then
     N=$(journalctl -u token_store --since "$SINCE" --no-pager -o cat | grep -c -e '/piles' -e '/platform/')
     [ "$N" = 0 ] || stop "日志里(自 $SINCE)有 $N 行名单接口或代理接口的请求(它们不应当逐条记日志)"
     echo "日志(自 $SINCE)里没有名单接口、代理接口的请求, 也没有 Traceback"
@@ -261,7 +283,7 @@ finish() {
 
 # --verify: 这一步已经装好, 只在服务器本机再验证一遍, 不改任何东西。日志从服务最后一次启动算起
 if [ "${2:-}" = "--verify" ]; then
-  grep -q "$MARK" "$LIVE" || stop "线上文件没有这一步的内容, 没有可验证的"
+  grep -qF -- "$MARK" "$LIVE" || stop "线上文件没有这一步的内容, 没有可验证的"
   echo "== 只验证 $MODE 这一步 $(date -u +%T): token_store=$(systemctl is-active token_store)  健康=$(healthy && echo yes || echo NO)"
   SINCE=$(date -d "$(systemctl show token_store -p ActiveEnterTimestamp --value)" '+%Y-%m-%d %H:%M:%S') || stop "读不到服务的启动时间"
   verify
@@ -279,7 +301,7 @@ python3 -m py_compile $FILES || stop "暂存文件语法检查失败"
 rm -rf __pycache__
 echo "暂存文件的散列:"; sha256sum $FILES | sed 's/^/   /'
 grep -q 'APP_DIR' "$LIVE" || stop "线上文件里没有 /app 接口, 说明前四个补丁没打全: 不修改"
-if grep -q "$MARK" "$LIVE"; then ALREADY=yes; echo "线上文件已经带有这一步的内容(之前部署过)"; else ALREADY=no; fi
+if grep -qF -- "$MARK" "$LIVE"; then ALREADY=yes; echo "线上文件已经带有这一步的内容(之前部署过)"; else ALREADY=no; fi
 if [ "$MODE" = nodelay ] || [ "$MODE" = proxy ]; then
   grep -q 'protocol_version = "HTTP/1.1"' "$LIVE" || stop "线上文件没有保持连接补丁: 这一步要在它之后装"
 fi
@@ -337,7 +359,7 @@ echo "== 4. 给正式文件打补丁"
 OUT=$(python3 "/opt/mitm/$PATCH" 2>&1); RC=$?
 echo "   $OUT"
 [ $RC -eq 0 ] || stop "打补丁失败(线上文件未改动)"
-grep -q "$MARK" "$LIVE" || stop "补丁之后线上文件里没有新内容"
+grep -qF -- "$MARK" "$LIVE" || stop "补丁之后线上文件里没有新内容"
 BAK=$(ls "$LIVE".bak-* | sort | tail -1)
 echo "   回滚用的备份: $BAK"
 
