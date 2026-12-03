@@ -35,6 +35,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+      # 仓库里没有地图瓦片包(README"构建 App"): 这一步只确认代码能构建, 构建出来的包打开地图会闪退, 不是可以发布的包
       - name: 用 Gradle Wrapper 构建
         working-directory: android
         run: ./gradlew --no-daemon :app:assembleDebug
