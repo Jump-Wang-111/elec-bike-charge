@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """测试用: 夹在模拟器和本机测试用令牌服务之间的一个转发器, 按控制文件故意让请求失败, 用来验证 App 的重试规则。
-用法(在项目根目录, 开一个单独的终端): python -I research/_fix/fault_proxy.py [--listen 18735] [--target 18734]
+用法(在项目根目录, 开一个单独的终端): python -I tests/server/fault_proxy.py [--listen 18735] [--target 18734]
 模拟器里的 App 把服务器地址设成 http://10.0.2.2:18735/?key=selftest-key-0123456789, 请求就经过这里再到 18734。
 控制文件(系统临时目录 evcharge_test_service/, 改了之后下一个请求就生效):
   fault_queue.txt     一行一个动作。每来一个请求用掉最上面的一行对它有效的; 文件没有了或空了就正常转发。

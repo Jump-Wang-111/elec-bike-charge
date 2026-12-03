@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """测试用: 夹在模拟器和本机测试用令牌服务之间的一个转发器, 用来故意制造断线。
 用法(在项目根目录):
-  python -I research/_upd/cut_proxy.py [--listen 18735] [--target 18734] [--cut 字节数 ...] [--fail-first 次数] [--fail-file 文件]
+  python -I tests/app/cut_proxy.py [--listen 18735] [--target 18734] [--cut 字节数 ...] [--fail-first 次数] [--fail-file 文件]
 模拟器里的 App 把服务器地址设成 http://10.0.2.2:18735/?key=selftest-key-0123456789, 它的请求就经过这里再到 18734。
   --cut 字节数       对下载安装包的请求(/app/apk): 往 App 发完这么多个字节的正文后, 把两边的连接都断掉。
                      可以写几个, 依次对第 1、2、…次下载请求生效

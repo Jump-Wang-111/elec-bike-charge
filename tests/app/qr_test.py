@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """在模拟器上验证"扫码添加充电桩"认两种码(App 1.3.2): 设备码(链接里 q=)和插口码(链接里 c=)。
 走的是用户真实走的路: 首页"添加充电桩" -> 从相册选一张二维码的照片 -> App 解码 -> "添加"时经服务器向平台核实 -> 卡片出现、显示状态。
-每一步都到三处核对: 界面上的文字、App 的设置文件里存的记录、模拟平台收到的查询(research/_fix/mock_platform.log)。
+每一步都到三处核对: 界面上的文字、App 的设置文件里存的记录、模拟平台收到的查询(tests/app/mock_platform.log)。
 
-前提: 模拟器已启动, 装着要测的版本; 本机的测试服务(research/_fix/test_server.py)和故障代理(research/_fix/fault_proxy.py)在运行,
-App 的服务器地址是 http://10.0.2.2:18735/?key=selftest-key-0123456789; 测试用的二维码图片已经生成(research/_fix/qr_images.py)。
+前提: 模拟器已启动, 装着要测的版本; 本机的测试服务(tests/server/test_server.py)和故障代理(tests/server/fault_proxy.py)在运行,
+App 的服务器地址是 http://10.0.2.2:18735/?key=selftest-key-0123456789; 测试用的二维码图片已经生成(tests/app/qr_images.py)。
 相册: 每个用例之前先把测试用的图片从相册里删掉, 只推进这一张, 系统的选图界面里最新的照片排在第一个。
 用例(每个都从冷启动开始):
   1 真实的照片   用户师弟拍的第二食堂的照片(暗、码小; 文件不在时如实写"跳过")
@@ -15,8 +15,8 @@ App 的服务器地址是 http://10.0.2.2:18735/?key=selftest-key-0123456789; �
   6 不是充电桩的二维码: 提示"不是充电桩二维码（或未能识别）"
   7 启动时解析   设置里只有一条记录: 插口码、没有编号 -> 启动后按插口码解析, 卡片显示状态
   8 旧格式的记录 记录里没有"码的类型"这一项(1.3.2 之前存的) -> 照旧当设备码解析
-用法(在项目根目录): python -I research/_fix/qr_test.py
-退出码: 0 全部符合; 1 有不符合的。截图存在 research/_emu/shots/qr_*.png
+用法(在项目根目录): python -I tests/app/qr_test.py
+退出码: 0 全部符合; 1 有不符合的。截图存在 tests/emulator/shots/qr_*.png
 """
 import html
 import json
@@ -31,7 +31,7 @@ from xml.sax.saxutils import escape
 sys.stdout.reconfigure(encoding='utf-8')
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-sys.path.insert(0, os.path.join(ROOT, 'research', '_upd'))
+sys.path.insert(0, os.path.join(ROOT, 'tests', 'app'))
 sys.path.insert(0, HERE)
 import drive
 import prefs

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """在模拟器上对真实服务器做端到端测试(查询全部经由服务器; 1.3.1 起全校名单也从服务器取)。只读, 不上传任何东西。
 做法:
-  1. 把 App 的服务器地址改成真实服务器的公网地址(research/_upd/set_real_relay.py, 密钥不显示);
+  1. 把 App 的服务器地址改成真实服务器的公网地址(tests/app/set_real_relay.py, 密钥不显示);
   2. 清掉模拟器里的桩列表: 重试测试留下的 4 台是模拟平台给的编号, 真实平台不认识(回"设备未登记");
      清掉后 App 启动时重新预置 4 台真实的桩(2026-11-30 第一次跑没做这一步, 首页 4 张卡片都是"设备未登记");
   3. 重新启动 App, 读界面: 首页 4 台预置的桩是否都显示出了空闲数(顶部读一次、滚到底再读一次, 按卡片核对);
      全校页是否显示"共 N 台"(N = 服务器上名单的台数; 1.3.1 起名单在服务器上维护, 这里按仓库里的正本核对);
      设置里手动"检查更新"的结果(装的就是最新的, 应当是"已是最新版本")。
-截图存到 research/_emu/shots/real_*.png。
-用法(在项目根目录, 模拟器已启动, 装的是要测的版本): python -I research/_fix/real_server_test.py
+截图存到 tests/emulator/shots/real_*.png。
+用法(在项目根目录, 模拟器已启动, 装的是要测的版本): python -I tests/app/real_server_test.py
 退出码: 0 全部符合; 1 有不符合的
 """
 import json
@@ -21,7 +21,7 @@ import time
 sys.stdout.reconfigure(encoding='utf-8')
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-sys.path.insert(0, os.path.join(ROOT, 'research', '_upd'))
+sys.path.insert(0, os.path.join(ROOT, 'tests', 'app'))
 sys.path.insert(0, HERE)
 import drive
 import prefs
@@ -30,7 +30,7 @@ bad = 0
 # 装的应当是哪个版本: 从 build.gradle.kts 里读(2026-12-02 之前这里写死着"装的是 1.3.0")
 _g = open(os.path.join(ROOT, 'android', 'app', 'build.gradle.kts'), encoding='utf-8').read()
 APP_NAME = re.search(r'[Vv]ersionName"\)\.orNull \?: "([^"]+)"', _g).group(1)
-SCHOOL_N = '共 %d 台' % len(json.load(open(os.path.join(ROOT, 'research', 'school_piles.json'), encoding='utf-8')))   # 全校名单的台数(仓库里的正本 = 服务器上发布的)
+SCHOOL_N = '共 %d 台' % len(json.load(open(os.path.join(ROOT, 'server', 'school_piles.json'), encoding='utf-8')))   # 全校名单的台数(仓库里的正本 = 服务器上发布的)
 
 
 def check(ok, name, detail=''):
@@ -101,7 +101,7 @@ def wait_cards(timeout):
     return cards, time.time() - t0, False
 
 
-r = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'research', '_upd', 'set_real_relay.py')], capture_output=True)
+r = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'set_real_relay.py')], capture_output=True)
 out = (r.stdout + r.stderr).decode('utf-8', 'replace').strip()
 check(r.returncode == 0, '服务器地址已改成真实服务器', out.splitlines()[-1] if out else '')
 # 清掉桩列表(App 已经被 set_real_relay 强制停止了)

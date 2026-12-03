@@ -5,7 +5,7 @@
 import io, json, math, os, sqlite3, sys
 from PIL import Image, ImageDraw, ImageFont
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # 项目根目录
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # 项目根目录
 DB = os.path.join(ROOT, 'android', 'app', 'src', 'main', 'assets', 'campus_v2.mbtiles')
 FONT = 'C:/Windows/Fonts/msyh.ttc'
 
@@ -61,7 +61,7 @@ if __name__ == '__main__':
             x, y = at(clat, clng)
             d.text((x, y), t['name'], fill=(0, 60, 190), font=font(15), anchor='mm')
     if '--piles' in sys.argv:
-        with open(os.path.join(ROOT, 'research', 'school_piles.json'), encoding='utf-8') as f:
+        with open(os.path.join(ROOT, 'server', 'school_piles.json'), encoding='utf-8') as f:
             piles = sorted(json.load(f), key=lambda p: (p['lat'], p['lng']))
         for i, p in enumerate(piles, 1):
             x, y = at(p['lat'], p['lng'])

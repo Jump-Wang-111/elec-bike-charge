@@ -3,34 +3,34 @@
   1. 整包下载 N 次(默认 5 次), 每次是一次连接、不重试: 记录状态码、用时、字节数、SHA-256 是否与服务器发布的一致
   2. 小段续传: Range: bytes=0-999, 应当 206
   3. 下到一半断开, 再从断点续传: 拼起来应当与发布的文件一致
-密钥和公网地址从本机不入库的文件里读(research/mitm/_server_token_store.py、research/token_pusher.py), 不显示。
-用法(在项目根目录): python -I research/_upd/gateway_test.py [次数]
-退出码: 0 全部通过; 1 有没通过的
+密钥和公网地址从本机不入库的 config/secrets.json 里读(tools/local_config.py), 不显示。
+用法(在项目根目录): python -I tests/app/gateway_test.py [次数]
+退出码: 0 全部通过; 1 有没通过的; 2 读不到配置
 """
 import hashlib
 import http.client
 import json
 import os
-import re
 import sys
 import time
 from urllib.parse import urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(ROOT, 'tools'))
+import local_config                          # noqa: E402
+
 CUT = 5_000_000            # 第 3 项: 先下这么多字节再断开
 
 
 def server():
-    store = open(os.path.join(ROOT, 'research', 'mitm', '_server_token_store.py'), encoding='utf-8').read()
-    pusher = open(os.path.join(ROOT, 'research', 'token_pusher.py'), encoding='utf-8').read()
-    key = re.search(r'^ACCESS_KEY\s*=\s*"([^"]+)"', store, re.M)
-    server_ = re.search(r'^SERVER\s*=\s*"(https?://[^"]+)"', pusher, re.M)
-    if not key or not server_:
-        print('读不到密钥或服务器地址')
+    try:
+        cfg = local_config.load()
+    except local_config.ConfigError as e:
+        print(e)
         sys.exit(2)
-    u = urlparse(server_.group(1))
-    return u.hostname, u.port or 80, key.group(1)
+    u = urlparse(local_config.relay_base(cfg))
+    return u.hostname, u.port or 80, cfg['token_key']
 
 
 def fetch(host, port, path, headers=None, stop_after=None, timeout=60):

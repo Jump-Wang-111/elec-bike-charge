@@ -3,9 +3,9 @@
 除了这一步必要的查询(经服务器向平台核实插口码、查这台桩的状态)之外不写任何东西; 照片只推进模拟器的相册, 用完删掉。
 做法: 桩列表清空 -> 首页"添加充电桩" -> 从相册选这张照片 -> 对话框应写"识别成功：插口码 0000000000054473（属于一台充电桩）"
       -> "添加" -> 卡片应自动叫"理工大学第二食堂"(平台上的设备名)并显示出状态 -> 设置里的记录: 码、类型 channel、编号 FFFF000102048259。
-前提: 模拟器已启动, 装着要测的版本; research/_upd/set_real_relay.py 能把服务器地址指向真实服务器(密钥不显示);
+前提: 模拟器已启动, 装着要测的版本; tests/app/set_real_relay.py 能把服务器地址指向真实服务器(密钥不显示);
       照片在(不在就如实写跳过, 退出码 2)。
-用法(在项目根目录): python -I research/_fix/real_scan_test.py
+用法(在项目根目录): python -I tests/app/real_scan_test.py
 退出码: 0 全部符合; 1 有不符合的; 2 照片不在
 """
 import html
@@ -20,7 +20,7 @@ from xml.sax.saxutils import escape
 sys.stdout.reconfigure(encoding='utf-8')
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-sys.path.insert(0, os.path.join(ROOT, 'research', '_upd'))
+sys.path.insert(0, os.path.join(ROOT, 'tests', 'app'))
 sys.path.insert(0, HERE)
 import drive
 import prefs
@@ -91,7 +91,7 @@ if not os.path.exists(photo):
 
 drive.stop()
 print('== 准备')
-r = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'research', '_upd', 'set_real_relay.py')], capture_output=True)
+r = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'set_real_relay.py')], capture_output=True)
 out = (r.stdout + r.stderr).decode('utf-8', 'replace').strip()
 check(r.returncode == 0, '服务器地址已改成真实服务器', out.splitlines()[-1] if out else '')
 set_stations([])

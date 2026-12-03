@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """回归: 在模拟器里装的 App 上把原有的几项功能各走一遍(做了"App 内更新"之后, 在最终的包上再跑一遍用)。
-前提: 模拟器已启动, 装着要测的版本(先用 pm path 确认在); 本机的测试用令牌服务(research/_fix/test_server.py)在运行。
-每次重开模拟器之后, 只跑后面几步之前要先 `python -I research/_sort/mock.py setup`(模拟定位来源不会跨重启保留),
+前提: 模拟器已启动, 装着要测的版本(先用 pm path 确认在); 本机的测试用令牌服务(tests/server/test_server.py)在运行。
+每次重开模拟器之后, 只跑后面几步之前要先 `python -I tests/emulator/mock.py setup`(模拟定位来源不会跨重启保留),
 否则排序用的不是指定的位置, 距离会和独立计算对不上。
-  python -I research/_upd/regress.py prepare   App 的设置换成只有服务器地址(指向测试服务, 首页回到预置的 4 台桩); 授予定位权限; 给测试服务写一份位置表(用仓库里的名单 research/school_piles.json, 测试服务把它当服务器上的名单);
+  python -I tests/app/regress.py prepare   App 的设置换成只有服务器地址(指向测试服务, 首页回到预置的 4 台桩); 授予定位权限; 给测试服务写一份位置表(用仓库里的名单 server/school_piles.json, 测试服务把它当服务器上的名单);
                                               重建模拟定位来源; 从全校页加入 3 台桩(首页预置的桩没有编号和坐标, 排不了序);
                                               加入前后核对首页原有卡片的状态和"更新于"时间都没有变(2026-12-03 起)
-  python -I research/_upd/regress.py school    全校页按距离排序, 全部行与独立计算逐行比对
-  python -I research/_upd/regress.py home      首页按距离排序, 与独立计算比对(要在 school 之后跑: 那时首页的桩才排得到屏幕上方)
-  python -I research/_upd/regress.py record    记录位置: 定位、上传, 核对测试服务里有这条记录
-  python -I research/_upd/regress.py misc      查看地图、改名、删除
-  python -I research/_upd/regress.py crashes   崩溃和 ANR 的条数
-  python -I research/_upd/regress.py all       按上面的顺序全部跑一遍(最后是 crashes)
+  python -I tests/app/regress.py school    全校页按距离排序, 全部行与独立计算逐行比对
+  python -I tests/app/regress.py home      首页按距离排序, 与独立计算比对(要在 school 之后跑: 那时首页的桩才排得到屏幕上方)
+  python -I tests/app/regress.py record    记录位置: 定位、上传, 核对测试服务里有这条记录
+  python -I tests/app/regress.py misc      查看地图、改名、删除
+  python -I tests/app/regress.py crashes   崩溃和 ANR 的条数
+  python -I tests/app/regress.py all       按上面的顺序全部跑一遍(最后是 crashes)
 每一步打印"通过"或"失败"以及原因。退出码: 0 全部通过; 1 有没通过的。
-注意: 从 1.3.0 起测试服务带着一个模拟的充电桩平台(research/_fix/mock_platform.py), 首页卡片的状态是模拟的数据;
+注意: 从 1.3.0 起测试服务带着一个模拟的充电桩平台(tests/server/mock_platform.py), 首页卡片的状态是模拟的数据;
 之前(测试服务没有平台令牌)卡片的状态是"令牌已过期", 那是当时的测试环境造成的。
 模拟器连续运行几个小时之后冷启动会变得很慢(2026-11-30 实测: 同一个包 11 秒, 重启模拟器之后 1.6 秒), 所以这里一律等条件、不睡固定的秒数;
 跑之前最好把模拟器重启一次。
@@ -31,7 +31,7 @@ from xml.sax.saxutils import escape
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(ROOT, 'research', '_fix'))
+sys.path.insert(0, os.path.join(ROOT, 'tests', 'app'))
 import drive                                       # noqa: E402
 import prefs                                       # noqa: E402
 
@@ -132,9 +132,9 @@ def prepare():
     table = {'fetchedAt': int(time.time() * 1000), 'center': '116.316,39.960', 'radiusMeters': 1500, 'count': len(pl),
              'devices': {p['gid']: {'lat': p['lat'], 'lng': p['lng'], 'address': p['address'], 'name': p['name']} for p in pl}}
     os.makedirs(WORK, exist_ok=True)
-    open(os.path.join(WORK, 'devices.json'), 'w', encoding='utf-8').write(json.dumps(table, ensure_ascii=False, separators=(',', ':')))
+    open(os.path.join(WORK, 'server', 'data', 'devices.json'), 'w', encoding='utf-8').write(json.dumps(table, ensure_ascii=False, separators=(',', ':')))
     report(True, '测试服务的位置表', '%d 台' % len(pl))
-    rc, out = run('research/_sort/mock.py', 'setup')
+    rc, out = run('tests/emulator/mock.py', 'setup')
     report(rc == 0, '重建模拟定位来源', out.replace('\n', ' | '))
     drive.stop()
     t0 = time.time()
@@ -188,13 +188,13 @@ def prepare():
 
 def piles():
     """全校名单(仓库里的正本; 1.3.1 起服务器上维护的就是它)"""
-    return json.load(open(os.path.join(ROOT, 'research', 'school_piles.json'), encoding='utf-8'))
+    return json.load(open(os.path.join(ROOT, 'server', 'school_piles.json'), encoding='utf-8'))
 
 
 def expected():
     """独立计算: {名称: 距离文字}; 以及按次序的 [(名次, 距离文字, 名称)]"""
     path = os.path.join(tempfile.gettempdir(), 'evcharge_expect_fix.txt')
-    rc, out = run('research/_fix/expect_fix.py', LAT, LNG)
+    rc, out = run('tests/app/expect_fix.py', LAT, LNG)
     open(path, 'w', encoding='utf-8').write(out + '\n')
     rows = [l.split('\t') for l in out.splitlines() if l.strip()]
     return path, {r[2]: r[1] for r in rows}, rows
@@ -205,14 +205,14 @@ def school():
     relaunch()
     report(drive.tap('全校充电桩'), '打开全校页')
     time.sleep(3.0)
-    rc, out = run('research/_sort/school.py', 'sort', LAT, LNG)
+    rc, out = run('tests/emulator/school.py', 'sort', LAT, LNG)
     report(rc == 0, '排序操作', out.splitlines()[-1][:120] if out else '')
     exp_path, _, rows = expected()
     report(len(rows) == len(piles()), '独立计算', '%d 行' % len(rows))
-    rc, out = run('research/_fix/collect_fix.py')
+    rc, out = run('tests/app/collect_fix.py')
     got_path = os.path.join(tempfile.gettempdir(), 'evcharge_collect_fix.txt')
     open(got_path, 'w', encoding='utf-8').write(out + '\n')
-    rc, out = run('research/_fix/cmp_sort.py', exp_path, got_path)
+    rc, out = run('tests/app/cmp_sort.py', exp_path, got_path)
     report(rc == 0, 'App 里的 %d 行与独立计算逐行比对' % len(piles()), out.replace('\n', ' | ')[-160:])
     close_overlay()
 
@@ -220,12 +220,12 @@ def school():
 def home():
     print('== 首页按距离排序')
     relaunch()
-    rc, out = run('research/_sort/home.py', 'default')
+    rc, out = run('tests/emulator/home.py', 'default')
     time.sleep(1.0)
-    rc, out = run('research/_sort/home.py', 'sort', LAT, LNG)
+    rc, out = run('tests/emulator/home.py', 'sort', LAT, LNG)
     report(rc == 0, '排序操作')
     time.sleep(1.0)
-    rc, out = run('research/_sort/home.py', 'rows')
+    rc, out = run('tests/emulator/home.py', 'rows')
     _, dist, rows = expected()
     got = []
     for l in out.splitlines():
@@ -268,7 +268,7 @@ def record():
     time.sleep(2.0)
     ts = drive.texts()
     report(all(k in ' '.join(ts) for k in ('现场记录位置', '名字（选填）', '开始定位', '上传的内容和规则')), '记录页面的说明都在')
-    rc, out = run('research/_fix/locate.py', '开始定位', '5')
+    rc, out = run('tests/app/locate.py', '开始定位', '5')
     ts = drive.texts()
     line = [t for t in ts if t.startswith('这次的位置')]
     report(rc == 0 and line and '精度约 5 米' in line[0], '定位', line[0] if line else out[-160:])
@@ -302,9 +302,9 @@ def misc():
     report(name in ts and any(t == '用地图App打开' for t in ts) and bool(src),
            '查看位置打开地图', src[:1] or ts[:4])
     close_overlay()
-    rc, out = run('research/_sort/home_rename.py', name, 'append:x')
+    rc, out = run('tests/emulator/home_rename.py', name, 'append:x')
     report(rc == 0 and name + 'x' in drive.texts(), '改名', out.replace('\n', ' ')[-100:])
-    rc, out = run('research/_sort/home_del.py', name + 'x')
+    rc, out = run('tests/emulator/home_del.py', name + 'x')
     ts = drive.texts()
     report(rc == 0 and name + 'x' not in ts, '删除', out.replace('\n', ' ')[-100:])
 

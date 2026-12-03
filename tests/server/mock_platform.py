@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""本机的模拟充电桩平台(测试用): 本机测试用的令牌服务(research/_fix/test_server.py)的代理接口会来问它。
+"""本机的模拟充电桩平台(测试用): 本机测试用的令牌服务(tests/server/test_server.py)的代理接口会来问它。
 只实现 App 用到的三个接口, 回答按 App 的学校名单造(每台 10 个插口, 空闲数按编号轮流)。
 "附近设备"不返回名单里放在默认位置的桩(同真实的平台), 扫码查设备按类型回答(device 或 channel, 见下面的 QR_C)。
 收到的每个请求都记进日志(系统临时目录 evcharge_test_service/mock_platform.log, 一行一个 JSON),
@@ -13,7 +13,7 @@
   {"delay": 0.5}          每个请求先等这么多秒再回答
   {"token": "a1"}         只认这个令牌(authorization 头), 别的都回 code 02; 不写就什么令牌都认
 
-用法(开一个单独的终端, 在项目根目录): python -I research/_fix/mock_platform.py [端口=18736]
+用法(开一个单独的终端, 在项目根目录): python -I tests/server/mock_platform.py [端口=18736]
 """
 import json
 import os
@@ -24,7 +24,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))     # research/_fix -> 项目根目录
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))     # tests/<子目录> -> 项目根目录
 WORK = os.path.join(tempfile.gettempdir(), 'evcharge_test_service').replace('\\', '/')
 CONTROL = WORK + '/mock_platform.control'
 LOG = WORK + '/mock_platform.log'
@@ -41,7 +41,7 @@ def not_nearby(p):
 
 def piles():
     """全校名单。优先读测试服务运行目录里的那一份(测试换了名单, 这里的回答跟着变); 没有就读仓库里的正本"""
-    for path in (WORK + '/school_piles.json', os.path.join(ROOT, 'research', 'school_piles.json')):
+    for path in (WORK + '/server/school_piles.json', os.path.join(ROOT, 'server', 'school_piles.json')):
         if os.path.exists(path):
             return json.load(open(path, encoding='utf-8'))
     return []

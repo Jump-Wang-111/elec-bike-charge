@@ -18,7 +18,9 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
-ADB = r'C:\Users\<用户名>\AppData\Local\Android\Sdk\platform-tools\adb.exe'
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tools'))
+import android_sdk                          # noqa: E402
+ADB = android_sdk.adb()                     # platform-tools 里的 adb, 位置从 android/local.properties 读
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHOTS = os.path.join(HERE, 'shots')
 

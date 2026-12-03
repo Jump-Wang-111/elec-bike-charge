@@ -5,7 +5,7 @@ import os
 import io, math, sqlite3, sys
 from PIL import Image, ImageDraw
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # 项目根目录
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # 项目根目录
 DB = os.path.join(ROOT, 'android', 'app', 'src', 'main', 'assets', 'campus_v2.mbtiles')
 
 def px(lat, lng, z):

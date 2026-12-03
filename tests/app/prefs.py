@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """测试用: 读、改模拟器里 App 的设置(shared_prefs/evcharge.xml)。令牌、账号编号、含密钥的值都不显示。
-用法(在项目根目录): python -I research/_fix/prefs.py show | save <本机文件> | set-relay <地址> | restore <本机文件>
+用法(在项目根目录): python -I tests/app/prefs.py show | save <本机文件> | set-relay <地址> | restore <本机文件>
 改设置之前先强制停止 App(设置是 App 启动时读的)。模拟器里要装的是调试版(调试版才能用 run-as 读它的私有目录)。"""
 import os
 import re
@@ -9,7 +9,9 @@ import sys
 import tempfile
 from xml.sax.saxutils import escape
 
-ADB = r'C:\Users\<用户名>\AppData\Local\Android\Sdk\platform-tools\adb.exe'
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tools'))
+import android_sdk                          # noqa: E402
+ADB = android_sdk.adb()                     # platform-tools 里的 adb, 位置从 android/local.properties 读
 PKG = 'com.jumpwang.evcharge'
 REMOTE_TMP = '/data/local/tmp/evcharge_prefs.xml'
 

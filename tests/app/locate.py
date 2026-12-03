@@ -2,7 +2,7 @@
 """测试用: 在记录页面上点"开始定位"或"重新定位", 等屏幕上出现"正在定位"(这时 App 已经登记)之后再推位置, 然后等定位结束。
 不能掐着时间推: "点一下"这个动作本身要先读一遍屏幕(约 3.5 秒), 推早了 App 还没登记, 位置收不到(2026-11-25 实测)。
 如果系统先弹出权限询问, 需要自己点允许(本脚本最多等 25 秒)。
-用法(在项目根目录): python -I research/_fix/locate.py <按钮文字> <精度米> [纬度 WGS-84] [经度 WGS-84]
+用法(在项目根目录): python -I tests/app/locate.py <按钮文字> <精度米> [纬度 WGS-84] [经度 WGS-84]
       纬度、经度默认是"信息科学实验楼南侧"这台桩的真实位置(WGS-84)"""
 import os
 import re
@@ -10,10 +10,12 @@ import subprocess
 import sys
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))     # research/_fix -> 项目根目录
-UI = [sys.executable, '-I', os.path.join(ROOT, 'research', '_sort', 'ui.py')]
-MOCK = [sys.executable, '-I', os.path.join(ROOT, 'research', '_sort', 'mock.py')]
-ADB = [r'C:\Users\<用户名>\AppData\Local\Android\Sdk\platform-tools\adb.exe']
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))     # tests/<子目录> -> 项目根目录
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tools'))
+import android_sdk                          # noqa: E402
+ADB = android_sdk.adb()                     # platform-tools 里的 adb, 位置从 android/local.properties 读
+UI = [sys.executable, '-I', os.path.join(ROOT, 'tests', 'emulator', 'ui.py')]
+MOCK = [sys.executable, '-I', os.path.join(ROOT, 'tests', 'emulator', 'mock.py')]
 
 
 def run(cmd, *a):

@@ -1,9 +1,9 @@
 """测试用: 在模拟器上操作 App、读界面上的文字。给同一目录里的测试脚本 import(先 sys.path.insert 本目录), 也可以直接用:
-  python -I research/_upd/drive.py texts [部分文字]     列出屏幕上的文字(只列含"部分文字"的)
-  python -I research/_upd/drive.py tap "<文字>"         点文字完全等于它的控件
-  python -I research/_upd/drive.py tapdesc "<说明>"     点说明(content-desc)等于它的控件
-  python -I research/_upd/drive.py shot <名字>          截图到 research/_emu/shots/
-  python -I research/_upd/drive.py launch | stop        启动 App | 强制停止 App
+  python -I tests/app/drive.py texts [部分文字]     列出屏幕上的文字(只列含"部分文字"的)
+  python -I tests/app/drive.py tap "<文字>"         点文字完全等于它的控件
+  python -I tests/app/drive.py tapdesc "<说明>"     点说明(content-desc)等于它的控件
+  python -I tests/app/drive.py shot <名字>          截图到 tests/emulator/shots/
+  python -I tests/app/drive.py launch | stop        启动 App | 强制停止 App
 读一次界面要 1~2 秒。"""
 import os
 import re
@@ -12,7 +12,9 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
-ADB = r'C:\Users\<用户名>\AppData\Local\Android\Sdk\platform-tools\adb.exe'
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tools'))
+import android_sdk                          # noqa: E402
+ADB = android_sdk.adb()                     # platform-tools 里的 adb, 位置从 android/local.properties 读
 PKG = 'com.jumpwang.evcharge'
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHOTS = os.path.join(os.path.dirname(HERE), '_emu', 'shots')

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""测试用: 管理本机测试用令牌服务(research/_fix/test_server.py)上的"App 更新"发布。
+"""测试用: 管理本机测试用令牌服务(tests/server/test_server.py)上的"App 更新"发布。
 用法(在项目根目录):
-  python -I research/_upd/release.py show
-  python -I research/_upd/release.py set <安装包> [--version-name X] [--notes "更新内容"]
+  python -I tests/app/release.py show
+  python -I tests/app/release.py set <安装包> [--version-name X] [--notes "更新内容"]
         复制进 incoming 并发布。版本号、版本名、签名证书的指纹从安装包里读(aapt、apksigner); --version-name 可以改显示用的版本名
-  python -I research/_upd/release.py corrupt     把当前发布的安装包换成同样大小的随机内容(测 App 的"校验值不对")
-  python -I research/_upd/release.py rollback
-  python -I research/_upd/release.py clear
-发布用的是 research/mitm/app_release.py(和服务器上同一个), 目录是系统临时目录下的 evcharge_test_service/app,
+  python -I tests/app/release.py corrupt     把当前发布的安装包换成同样大小的随机内容(测 App 的"校验值不对")
+  python -I tests/app/release.py rollback
+  python -I tests/app/release.py clear
+发布用的是 server/app_release.py(和服务器上同一个), 目录是系统临时目录下的 evcharge_test_service/server/app,
 和 test_server.py 用的是同一个。要先运行 test_server.py。
 退出码: 0 做成了; 1 没有做成(例如服务器上已有另一个签名发布的版本, 先 clear)
 """
@@ -21,12 +21,12 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-MITM = os.path.join(ROOT, 'research', 'mitm')
+SERVER = os.path.join(ROOT, 'server')
 APP = os.path.join(tempfile.gettempdir(), 'evcharge_test_service', 'app')
 
 
 def tool(*args):
-    r = subprocess.run([sys.executable, '-I', os.path.join(MITM, 'app_release.py'), '--dir', APP] + list(args),
+    r = subprocess.run([sys.executable, '-I', os.path.join(SERVER, 'app_release.py'), '--dir', APP] + list(args),
                        capture_output=True)
     return r.returncode, (r.stdout + r.stderr).decode('utf-8', 'replace').strip()
 
@@ -38,7 +38,7 @@ def main():
         print(__doc__)
         return 1
     if not os.path.isdir(os.path.dirname(APP)):
-        print('还没有 %s: 先运行 research/_fix/test_server.py' % os.path.dirname(APP))
+        print('还没有 %s: 先运行 tests/server/test_server.py' % os.path.dirname(APP))
         return 1
     if a[0] == 'show':
         rc, out = tool('show')
@@ -46,7 +46,7 @@ def main():
         return rc
     if a[0] == 'set':
         apk = os.path.abspath(a[1])
-        sys.path.insert(0, MITM)
+        sys.path.insert(0, os.path.join(ROOT, 'tools'))
         import publish_apk
         pkg, code, name, signer = publish_apk.apk_info(apk)
         version_name = a[a.index('--version-name') + 1] if '--version-name' in a else name

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """测试用: 把 App 里读到的全校页排序结果(collect_fix.py 的输出)和独立计算(expect_fix.py 的输出)逐行比对。
-用法(在项目根目录): python -I research/_fix/cmp_sort.py <expect_fix 的输出> <collect_fix 的输出>
+用法(在项目根目录): python -I tests/app/cmp_sort.py <expect_fix 的输出> <collect_fix 的输出>
 比对名称和距离两项。退出码: 0 全部一致; 1 有不一致的行。"""
 import sys
 

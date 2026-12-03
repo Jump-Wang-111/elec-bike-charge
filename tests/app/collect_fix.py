@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """测试用: 把全校页列表里的每一行读出来(名称、距离、有没有"现场记录"标记), 自上而下。从列表顶部开始读, 自动翻到底。
 已有的 collect_school.py 按"距离文字在 x 560~760"找距离; 行里多了"现场记录"标记之后距离会往左挪, 所以另写这一个。
-用法(在项目根目录): python -I research/_fix/collect_fix.py"""
+用法(在项目根目录): python -I tests/app/collect_fix.py"""
 import os
 import re
 import subprocess
 import sys
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))     # research/_fix -> 项目根目录
-EMU = [sys.executable, '-I', os.path.join(ROOT, 'research', '_emu', 'emu.py')]
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))     # tests/<子目录> -> 项目根目录
+EMU = [sys.executable, '-I', os.path.join(ROOT, 'tests', 'emulator', 'emu.py')]
 
 
 def run(cmd, *a):

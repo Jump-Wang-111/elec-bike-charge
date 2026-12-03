@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """在模拟器上验证 App 1.3.0 的"查询全部经由服务器"和重试规则(2026-11-30)。
-前提: 模拟器已经启动; 本机的 research/_fix/test_server.py(带模拟的平台)和 research/_fix/fault_proxy.py 在另外两个终端里运行着。
+前提: 模拟器已经启动; 本机的 tests/server/test_server.py(带模拟的平台)和 tests/server/fault_proxy.py 在另外两个终端里运行着。
 脚本自己把调试版装进模拟器(先卸载旧的), 把服务器地址设成 http://10.0.2.2:18735/?key=selftest-key-0123456789(经过故障代理)。
 每个场景: 设置故障 -> 操作 App -> 反复读界面上的文字、故障代理的日志、模拟平台的日志 -> 核对。
-没有通过的项打印"失败", 最后打印 FAILED_CASES n; 没通过的场景截图到 research/_emu/shots/retry_<场景>*.png。
+没有通过的项打印"失败", 最后打印 FAILED_CASES n; 没通过的场景截图到 tests/emulator/shots/retry_<场景>*.png。
 
-用法(在项目根目录): python -I research/_fix/retry_test.py [词]      只跑名字里带这个词的场景
+用法(在项目根目录): python -I tests/app/retry_test.py [词]      只跑名字里带这个词的场景
 """
 import json
 import os
@@ -20,7 +20,7 @@ from xml.sax.saxutils import escape
 sys.stdout.reconfigure(encoding='utf-8')
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-sys.path.insert(0, os.path.join(ROOT, 'research', '_upd'))
+sys.path.insert(0, os.path.join(ROOT, 'tests', 'app'))
 sys.path.insert(0, HERE)
 import drive           # 操作模拟器、读界面上的文字
 import prefs           # 改 App 的设置
@@ -30,12 +30,12 @@ PKG = drive.PKG
 APK = os.path.join(ROOT, 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk')
 WORK = os.path.join(tempfile.gettempdir(), 'evcharge_test_service').replace('\\', '/')
 RELAY = 'http://10.0.2.2:18735/?key=selftest-key-0123456789'
-LIST = json.load(open(os.path.join(ROOT, 'research', 'school_piles.json'), encoding='utf-8'))     # 全校名单: 仓库里的正本(测试服务启动时抄到运行目录)
+LIST = json.load(open(os.path.join(ROOT, 'server', 'school_piles.json'), encoding='utf-8'))     # 全校名单: 仓库里的正本(测试服务启动时抄到运行目录)
 N_PILES = len(LIST)                 # 1.3.1 起名单在服务器上维护, 全校页的台数就是它的长度
 # 名单里放在默认位置(学校中心)的桩: 模拟平台的"附近设备"不返回它们(同真实的平台), 令牌服务每次向平台重新问概况之后按编号各补查 1 次
 N_BYID = sum(1 for p in LIST if (p['lat'], p['lng']) == (39.96, 116.316))
 SCHOOL_N = '共 %d 台' % N_PILES
-LIST_FILE = WORK + '/school_piles.json'      # 测试服务读的名单文件(改它 = 服务器上换了名单)
+LIST_FILE = WORK + '/server/school_piles.json'      # 测试服务读的名单文件(改它 = 服务器上换了名单)
 # 装的应当是哪个版本: 从 build.gradle.kts 里读, 不在这里另写一份
 _g = open(os.path.join(ROOT, 'android', 'app', 'build.gradle.kts'), encoding='utf-8').read()
 EXPECT_NAME = re.search(r'[Vv]ersionName"\)\.orNull \?\: "([^"]+)"', _g).group(1)

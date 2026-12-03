@@ -4,7 +4,7 @@
   F<版本号>-<版本名>.apk   正式包: 版本号和版本名取自 android/app/build.gradle.kts 里的正式值, 当作"要更新到的版本"
                           (2026-11-26 发布 1.2.1 时是 F5-1.2.1.apk; 以后每发一个新版本都会多出一个)
 每次构建之前先删掉旧的打包产物, 构建之后立刻核对退出码, 再从安装包里读版本号和签名核对(README"构建"一节里的规矩)。
-用法(在项目根目录): python -I research/_upd/build_apks.py
+用法(在项目根目录): python -I tests/app/build_apks.py
 退出码: 0 两个包都构建成并且核对无误; 1 有问题
 """
 import hashlib
@@ -34,7 +34,7 @@ def build(name, props, want):
         print('构建 %s 没有成功(退出码 %d):' % (name, r.returncode))
         print('\n'.join(l for l in out.splitlines() if l.startswith('e: ') or 'FAILED' in l or 'wrong' in l)[:3000])
         return None
-    sys.path.insert(0, os.path.join(ROOT, 'research', 'mitm'))
+    sys.path.insert(0, os.path.join(ROOT, 'tools'))
     import publish_apk
     apk = os.path.join(OUT, 'app-debug.apk')
     pkg, code, vname, signer = publish_apk.apk_info(apk)

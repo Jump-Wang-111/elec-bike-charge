@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """在模拟器上走一遍"App 内更新"(1.2.1 -> 1.3.0), 安装包经公网网关从真实服务器下载。除了下载和安装, 不上传任何东西。
-步骤: 卸载 -> 装 1.2.1 -> 服务器地址指向真实服务器(research/_upd/set_real_relay.py, 密钥不显示) -> 启动:
+步骤: 卸载 -> 装 1.2.1 -> 服务器地址指向真实服务器(tests/app/set_real_relay.py, 密钥不显示) -> 启动:
   首页出现"有新版本 1.3.0 · 点这里更新" -> 点它进更新页面 -> "下载并安装" -> 等系统安装界面 -> 点"更新" ->
   装上的版本变成 1.3.0 -> 再启动: 首页的桩经服务器查到了状态; 1.2.1 存在本机的平台令牌(openId、authorization)已被清掉。
 "允许安装应用"的权限事先用 appops 授予(询问和跳去设置的流程本身在 1.2 时测过, 1.3.0 没有改这一段)。
-用法(在项目根目录, 模拟器已启动, 真实服务器上已经发布 build.gradle.kts 里的那个版本): python -I research/_fix/real_update_test.py <旧版本的安装包>
+用法(在项目根目录, 模拟器已启动, 真实服务器上已经发布 build.gradle.kts 里的那个版本): python -I tests/app/real_update_test.py <旧版本的安装包>
 退出码: 0 全部符合; 1 有不符合的
 """
 import json
@@ -17,7 +17,7 @@ import time
 sys.stdout.reconfigure(encoding='utf-8')
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-sys.path.insert(0, os.path.join(ROOT, 'research', '_upd'))
+sys.path.insert(0, os.path.join(ROOT, 'tests', 'app'))
 sys.path.insert(0, HERE)
 import drive
 import prefs
@@ -82,13 +82,13 @@ def card_states():
 
 
 if not os.path.isfile(OLD):
-    print('用法: python -I research/_fix/real_update_test.py <旧版本的安装包>')
+    print('用法: python -I tests/app/real_update_test.py <旧版本的安装包>')
     sys.exit(1)
 # 新版本 = 现在的构建(build.gradle.kts 里的值); 旧版本 = 传进来的安装包, 装上之后从系统里读
 _g = open(os.path.join(ROOT, 'android', 'app', 'build.gradle.kts'), encoding='utf-8').read()
 NEW_NAME = re.search(r'[Vv]ersionName"\)\.orNull \?\: "([^"]+)"', _g).group(1)
 NEW_CODE = re.search(r'[Vv]ersionCode"\)\.orNull \?\: "(\d+)"', _g).group(1)
-N_PILES = len(json.load(open(os.path.join(ROOT, 'research', 'school_piles.json'), encoding='utf-8')))
+N_PILES = len(json.load(open(os.path.join(ROOT, 'server', 'school_piles.json'), encoding='utf-8')))
 
 print('== 装旧版本')
 drive.stop()
@@ -108,7 +108,7 @@ for _ in range(40):
         break
     except SystemExit:
         time.sleep(0.5)
-r = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'research', '_upd', 'set_real_relay.py')], capture_output=True)
+r = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'set_real_relay.py')], capture_output=True)
 out = (r.stdout + r.stderr).decode('utf-8', 'replace').strip()
 check(r.returncode == 0, '服务器地址已改成真实服务器', out.splitlines()[-1] if out else '')
 

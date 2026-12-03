@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""测试用的二维码图片(research/_fix/qr_test.py 用), 和平台桩上贴的一样的链接。存在系统临时目录的 evcharge_test_service/qr/ 里, 缺了就生成:
+"""测试用的二维码图片(tests/app/qr_test.py 用), 和平台桩上贴的一样的链接。存在系统临时目录的 evcharge_test_service/qr/ 里, 缺了就生成:
   qr_channel.png          插口码: 第二食堂 2 号插口(真实的码; 模拟平台和真实平台对它都回 FFFF000102048259)
   qr_device.png           设备码: 预置的 4 台之一(信息科学实验楼南侧)
   qr_channel_unknown.png  插口码, 平台不认识
   qr_other.png            一个二维码, 但内容是普通文字
-real_photo.jpg 是用户师弟拍的真实照片(暗、码小), 不复制、不生成: path('real_photo.jpg') 直接给出它的原文件
-(环境变量 EVCHARGE_REAL_QR_PHOTO, 不设就是微信收到时存下的那个路径); 文件不在时 qr_test.py 如实写"跳过"。"""
+real_socket_photo.jpg 是用户师弟拍的真实照片(暗、码小), 一份副本放在 tests/fixtures/ 里(不入库), 不复制、不生成:
+path('real_photo.jpg') 给出它的位置(环境变量 EVCHARGE_REAL_QR_PHOTO 指定了别的文件时用那个); 文件不在时 qr_test.py 如实写"跳过"。"""
 import os
 import sys
 import tempfile
@@ -18,7 +18,7 @@ FILES = {'qr_channel.png': 'c=0000000000054473',
          'qr_other.png': None}
 LINK = 'http://wx.99cda.com/cda-wx/wb.do?w=gh_9221e49e6f4a&'
 DIR = os.path.join(tempfile.gettempdir(), 'evcharge_test_service', 'qr')
-REAL_DEFAULT = r'C:\Users\<用户名>\xwechat_files\<微信帐号目录>\temp\RWTemp\2026-12\<照片文件名>.jpg'
+REAL_DEFAULT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tests', 'fixtures', 'real_socket_photo.jpg')
 
 
 def path(name):

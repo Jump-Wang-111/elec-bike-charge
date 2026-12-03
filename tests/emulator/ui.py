@@ -1,11 +1,11 @@
-"""测试用的小工具: 点控件、读屏幕文字、截图。命令与 research/_emu/emu.py 相同(转发给它), 另加:
+"""测试用的小工具: 点控件、读屏幕文字、截图。命令与 tests/emulator/emu.py 相同(转发给它), 另加:
   python -I ui.py texts [正则]        只列出带文字或说明的控件, 可按正则筛选"""
 import os
 import re
 import subprocess
 import sys
 
-HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '_emu')
+HERE = os.path.dirname(os.path.abspath(__file__))
 EMU = [sys.executable, '-I', os.path.join(HERE, 'emu.py')]
 
 

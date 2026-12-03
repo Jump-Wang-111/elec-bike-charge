@@ -1,5 +1,5 @@
 """用高德自己的数据核对平台给的桩坐标(2026-11-26)。
-输入(都不入库, 在 _sort/amap/ 里):
+输入(都不入库, 在 research/data/amap/ 里):
   regeo.json    高德对学校 52 台桩的 31 个平台坐标的回答(每个坐标落在哪个地名附近、旁边是哪条路)
   places.jsonl  高德上学校各栋楼的地点页数据(名称、地址、坐标), 在高德网页版的搜索框里输入楼名、点提示进入地点页时记下来的
 对每台桩: 平台坐标在高德上落在哪(高德的回答), 离高德上同名的那栋楼有多远、在楼的哪一边, 和桩名里写的方向对不对得上。
@@ -11,7 +11,7 @@ import json, math, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)        # python -I 不会自动加上脚本所在的目录
-AMAP = os.path.join(HERE, 'amap')
+AMAP = os.path.join(ROOT, 'research', 'data', 'amap')
 ROOT = os.path.dirname(os.path.dirname(HERE))
 K = 111320.0
 BIT, BFSU = ('way', '30748230'), ('relation', '13045609')     # osm_stats.py 的 AREAS 里的前两个
@@ -165,7 +165,7 @@ def draw(places, rows, out):
 def main():
     osm_path = sys.argv[1]
     from osm_campus import wgs2gcj, rings, inside
-    piles = json.load(open(os.path.join(ROOT, 'research', 'school_piles.json'), encoding='utf-8'))
+    piles = json.load(open(os.path.join(ROOT, 'server', 'school_piles.json'), encoding='utf-8'))
     places, regeo = load_places(), load_regeo()
     need = set(pid for _, pid, _, _ in RULES)
     if need - set(places):

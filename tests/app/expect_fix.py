@@ -2,7 +2,7 @@
 """测试用: 独立计算"全校页按距离排序"应有的结果——每台桩到某个位置的距离。
 有现场记录的桩用本机测试服务(test_server.py)给的记录位置, 其余用平台登记的位置; 输入的位置是 WGS-84(模拟定位推的)。
 换算和距离公式照 App 里的(Geo.kt)另写一遍(Python 版); 之前与两个第三方实现逐点比对过(见 _sort/check_gcj.py)。
-用法(在项目根目录): python -I research/_fix/expect_fix.py <纬度 WGS-84> <经度 WGS-84> > <输出文件>
+用法(在项目根目录): python -I tests/app/expect_fix.py <纬度 WGS-84> <经度 WGS-84> > <输出文件>
 输出每行: 名次、距离、名称、来源(记录/平台)、用的坐标, 用制表符分开。再交给 cmp_sort.py 与 App 里读到的比对。"""
 import json
 import math
@@ -10,7 +10,7 @@ import os
 import sys
 import urllib.request
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))     # research/_fix -> 项目根目录
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))     # tests/<子目录> -> 项目根目录
 SERVICE = 'http://127.0.0.1:18734/fixes?key=selftest-key-0123456789'                     # 本机的测试服务
 A, EE = 6378245.0, 0.00669342162296594323
 
@@ -48,11 +48,11 @@ def dist(a, b):
 
 def main():
     me = gcj(float(sys.argv[1]), float(sys.argv[2]))
-    piles = json.load(open(os.path.join(ROOT, 'research', 'school_piles.json'), encoding='utf-8'))
+    piles = json.load(open(os.path.join(ROOT, 'server', 'school_piles.json'), encoding='utf-8'))
     try:
         fixes = json.loads(urllib.request.urlopen(SERVICE, timeout=5).read())['fixes']
     except OSError as e:
-        print('读不到本机测试服务的记录(%s): 先运行 research/_fix/test_server.py' % e)
+        print('读不到本机测试服务的记录(%s): 先运行 tests/server/test_server.py' % e)
         return 2
     rows = []
     for p in piles:
