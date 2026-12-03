@@ -19,7 +19,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 ANDROID = os.path.join(ROOT, 'android')
 OUT = os.path.join(ANDROID, 'app', 'build', 'outputs', 'apk', 'debug')
 KEEP = os.path.join(ANDROID, 'app', 'build', 'test_apks')
-GRADLE = os.path.join(ANDROID, 'tools', 'gradle-8.9', 'bin', 'gradle.bat' if os.name == 'nt' else 'gradle')
+GRADLE = os.path.join(ANDROID, 'gradlew.bat' if os.name == 'nt' else 'gradlew')      # Gradle Wrapper: 项目里固定的那一版 Gradle 8.9
 SIGNER = '057c086aec1d5621755422918a27a34e20a262a31e6b9df5f30d29f14e6ab9ea'
 BASE_CODE, BASE_NAME = 3, '1.2-rc'      # 测试基础包的版本号和版本名(版本号 3 没有对外发布过)
 

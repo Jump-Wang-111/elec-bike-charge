@@ -11,6 +11,8 @@ android/app/build/
 android/build/
 android/.gradle/
 android/.kotlin/
+# 整理之前下载的 Gradle 发行包(构建改用 Wrapper 之后这个目录要删掉)
+android/tools/
 # 本机的 SDK 路径、签名密钥的路径(仓库里有 local.properties.example 模板)
 android/local.properties
 .zcode/
@@ -77,6 +79,7 @@ research/token_tool.py
 research/ttl_experiment.py
 research/mitm/_server_token_store.py
 research/mitm/_vps_hostkey.txt
+research/mitm/*.png
 research/mitm/_notify_secret.json
 server-deploy/
 *.bat
