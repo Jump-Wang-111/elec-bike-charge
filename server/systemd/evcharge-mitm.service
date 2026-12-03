@@ -6,7 +6,7 @@ After=network.target evcharge-redirect.service
 User=mitm
 # 只监听本机回环地址。微信发往平台的连接被重定向到的正是 127.0.0.1:8080; 别的地址上的 8080 不再有人接,
 # 外面或者本机别的程序直接连服务器的 8080 时连不到代理(2026-11-25)
-ExecStart=/opt/mitm/venv/bin/mitmdump --mode transparent --listen-host 127.0.0.1 --listen-port 8080 --set confdir=/opt/mitm/conf --set block_global=false -s /opt/mitm/capture.py
+ExecStart=/opt/evcharge/venv/bin/mitmdump --mode transparent --listen-host 127.0.0.1 --listen-port 8080 --set confdir=/opt/evcharge/conf --set block_global=false -s /opt/evcharge/capture.py
 Restart=always
 RestartSec=3
 

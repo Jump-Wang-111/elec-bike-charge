@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """把一个新的安装包发布到服务器。发布之后, 装了 App 的人启动时就能检查到并下载它。
-用法(在项目根目录): python -I research/mitm/publish_apk.py <安装包> [--notes "更新内容"] [--notes-file 文件] [--force]
+用法(在项目根目录): python -I tools/publish_apk.py <安装包> [--notes "更新内容"] [--notes-file 文件] [--force]
 做法:
   1. 在本机核对安装包:
      - 用 Android SDK 的 aapt 读包名、版本号、版本名; 包名必须是 com.jumpwang.evcharge
@@ -30,7 +30,7 @@ VPS = os.path.join(HERE, 'vps.py')
 PACKAGE = 'com.jumpwang.evcharge'
 # 一直用来签名的那把密钥的证书指纹(调试密钥 androiddebugkey, 备份在项目外的 elec-bike-charge-signing 文件夹)
 SIGNER = '057c086aec1d5621755422918a27a34e20a262a31e6b9df5f30d29f14e6ab9ea'
-TOOL = 'python3 /opt/mitm/app_release.py'
+TOOL = 'python3 /opt/evcharge/app_release.py'      # 服务器端的发布工具; server/ 目录对应服务器的 /opt/evcharge/
 INCOMING = '/opt/evcharge/app/incoming/'
 NOTES_MAX = 4000
 

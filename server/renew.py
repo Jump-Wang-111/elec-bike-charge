@@ -40,11 +40,12 @@ Outcome = namedtuple("Outcome", "kind code detail auto_fixed")   # kind: ok / ne
 class Ops:
     """对外的动作: 点开小程序、推送、连通性检查、自动检查地址、读日志、发通知、存状态"""
 
-    POKE = ["bash", "/opt/mitm/poke.sh"]
-    TOKEN_STATE = "/opt/mitm/data/last_token.json"
-    RENEW_STATE = "/opt/mitm/data/renew_state.json"
-    NETCHECK = ["runuser", "-u", "mitm", "--", "/usr/bin/python3", "/opt/mitm/netcheck.py"]
-    ADDR_CHECK = ["/usr/bin/python3", "/opt/mitm/platform_check.py"]
+    HERE = os.path.dirname(os.path.abspath(__file__))       # 服务器上是 /opt/evcharge; 所有脚本都在这一个目录里
+    POKE = ["bash", os.path.join(HERE, "poke.sh")]
+    TOKEN_STATE = os.path.join(HERE, "data", "last_token.json")
+    RENEW_STATE = os.path.join(HERE, "data", "renew_state.json")
+    NETCHECK = ["runuser", "-u", "mitm", "--", "/usr/bin/python3", os.path.join(HERE, "netcheck.py")]
+    ADDR_CHECK = ["/usr/bin/python3", os.path.join(HERE, "platform_check.py")]
     MP_LOG_GLOB = "/home/wxuser/.xwechat/radium/users/*/applet/local/wx4585a754e4a51df5/usr/miniprogramLog/log*"
     MP_TS = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2}) (\d{1,2}):(\d{1,2}):(\d{1,2}) (.*)$")
 
@@ -79,7 +80,7 @@ class Ops:
             return None
 
     def push(self):
-        sys.path.insert(0, "/opt/mitm")
+        sys.path.insert(0, self.HERE)
         import push_token
         return push_token.attempt()
 
@@ -133,7 +134,7 @@ class Ops:
         return [l for l in r.stdout.splitlines() if any(k in l for k in keys)][-20:]
 
     def notify(self, subject, body):
-        sys.path.insert(0, "/opt/mitm")
+        sys.path.insert(0, self.HERE)
         import notify
         return notify.send(subject, body)
 

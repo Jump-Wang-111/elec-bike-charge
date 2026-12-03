@@ -1,7 +1,7 @@
 """本地回归测试(不连服务器): find_mp_icon.py 在各种界面截图上的定位结果。
-截图样本为 2026-11-23 服务器虚拟屏的真实截图(主窗口位于 181,67)。用法: 在 research 目录下 python -I mitm/selftest.py
-(截图路径相对于本文件的上一级目录; 复制到别处运行会找不到图片)
-续期结果的判定逻辑不在这里测: evcharge-renew.sh 已于 2026-11-30 被 renew.py 取代, 见 selftest_renew.py、selftest_push.py。
+截图样本是 2026-11-23 服务器虚拟屏的真实截图(主窗口位于 181,67), 在 tests/fixtures/ 里(不入库)。
+用法(在项目根目录): python -I server/selftest.py 。没有这些截图时每一项都会报找不到文件。
+续期结果的判定逻辑不在这里测: 见 selftest_renew.py、selftest_push.py。
 """
 import os
 import subprocess
@@ -11,12 +11,14 @@ import tempfile
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+FIXTURES = os.path.join(ROOT, 'tests', 'fixtures')      # 样本截图所在的位置(不入库)
 X, Y = 181, 67  # 样本截图中主窗口左上角
 PY = sys.executable
 
 
 def as_ppm(png, box):
-    im = Image.open(os.path.join(HERE, '..', png) if not os.path.isabs(png) else png).convert('RGB').crop(box)
+    im = Image.open(os.path.join(FIXTURES, png)).convert('RGB').crop(box)
     return b'P6\n%d %d\n255\n' % im.size + im.tobytes()
 
 
@@ -43,14 +45,14 @@ def main():
 
     print('== 定位 find_mp_icon.py ==')
     for name, png, should_hit in [
-            ('搜索面板聚焦+有条目', 'mitm/wx_poke_search.png', True),
-            ('搜索面板聚焦+有条目(另一次)', 'mitm/wx_p1.png', True),
-            ('聚焦, 最近使用排在上方', 'mitm/wx_fail_search.png', True),
-            ('聚焦, 面板里另有同图标的服务号', 'mitm/wx_reg_search.png', True),
+            ('搜索面板聚焦+有条目', 'wx_poke_search.png', True),
+            ('搜索面板聚焦+有条目(另一次)', 'wx_p1.png', True),
+            ('聚焦, 最近使用排在上方', 'wx_fail_search.png', True),
+            ('聚焦, 面板里另有同图标的服务号', 'wx_reg_search.png', True),
             ('聚焦但无最近使用条目', 'wx_search.png', False),
-            ('聊天列表, 面板未弹出', 'mitm/wx_q2.png', False),
-            ('收藏视图', 'mitm/wx_poke2.png', False),
-            ('登录后初始界面', 'mitm/wx_p0.png', False)]:
+            ('聊天列表, 面板未弹出', 'wx_q2.png', False),
+            ('收藏视图', 'wx_poke2.png', False),
+            ('登录后初始界面', 'wx_p0.png', False)]:
         out = run_locator(png)
         check((not out.startswith('NOT_FOUND')) == should_hit, name, out)
 

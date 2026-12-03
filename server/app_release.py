@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""App 安装包的发布工具。在服务器上运行(装在 /opt/mitm), 平时由本机的 publish_apk.py 调用; 自检在临时目录里也用它。
-目录(默认 /opt/evcharge/app):
+"""App 安装包的发布工具。在服务器上运行(和令牌服务在同一个目录, 服务器上是 /opt/evcharge), 平时由本机的 publish_apk.py 调用;
+自检在临时目录里也用它。目录(默认同目录下的 app/):
   release.json           当前版本的信息(令牌服务每次请求都读它)
   release.prev.json      上一版本的信息(回退用)
   evcharge-<版本号>.apk  安装包, 只留当前版和上一版
@@ -36,7 +36,7 @@ try:
 except ImportError:      # Windows 上没有 fcntl
     fcntl = None
 
-DEFAULT_DIR = "/opt/evcharge/app"
+DEFAULT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "app")     # 和令牌服务看的是同一个目录(APP_DIR)
 NOTES_MAX = 4000
 FIELDS = ("versionCode", "versionName", "file", "size", "sha256", "signer", "notes", "published")
 HEXDIGITS = set("0123456789abcdef")

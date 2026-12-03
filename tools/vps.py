@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
-"""连接公网服务器(NAT VPS, 密码登录)执行操作。凭据从 research/deploy_server.py 读取, 这里不重复保存。
+"""连接服务器执行操作。凭据从 config/secrets.json 读(不入库; 字段说明见 config/secrets.example.json), 这里不保存。
 
 用法(在项目根目录执行; 带远程路径参数时前面要加 MSYS_NO_PATHCONV=1, 见 main 里的说明):
-  MSYS_NO_PATHCONV=1 python -I research/mitm/vps.py mput /opt/mitm/_staging research/mitm/a.py research/mitm/b.py
-  python -I research/mitm/vps.py run "<命令>"           执行一条命令
-  python -I research/mitm/vps.py sh  <本地脚本> [参数...]    上传到 /tmp 后用 bash 执行(自动去掉 Windows 换行符); 参数原样传给脚本
-  python -I research/mitm/vps.py put <本地文件> <服务器路径>
-  python -I research/mitm/vps.py mput <服务器目录> <本地文件>...     一次上传多个文件到同一目录
-  python -I research/mitm/vps.py get <服务器路径> <本地文件>
+  python -I tools/vps.py hostkey                        只做 SSH 握手、不登录, 打印服务器的主机密钥指纹
+  MSYS_NO_PATHCONV=1 python -I tools/vps.py mput /opt/evcharge/_staging server/a.py server/b.py
+  python -I tools/vps.py run "<命令>"           执行一条命令
+  python -I tools/vps.py sh  <本地脚本> [参数...]    上传到 /tmp 后用 bash 执行(自动去掉 Windows 换行符); 参数原样传给脚本
+  python -I tools/vps.py put <本地文件> <服务器路径>
+  python -I tools/vps.py mput <服务器目录> <本地文件>...     一次上传多个文件到同一目录
+  python -I tools/vps.py get <服务器路径> <本地文件>
 
-主机密钥: 第一次连接时把指纹记到 mitm/_vps_hostkey.txt, 之后每次连接都核对,
-不一致就在发送密码之前断开。
+主机密钥: 每次连接都和配置里 ssh.host_key 记的指纹核对, 不一致就在发送密码之前断开。
+配置里还没有指纹时: 先用 hostkey 取到指纹, 通过别的途径核对无误, 再填进 config/secrets.json。这里不自动记下第一次看到的指纹。
 密码错误时直接退出, 不重试; 主机密钥与记录不一致也在发送密码之前断开。
 还没有连上就超时(网络层的问题, 密码没有发出去, 服务器上不会有认证失败的记录)时最多再试几次, 最多共 CONNECT_TRIES 次;
 一旦连上并开始登录, 任何失败都不重试 —— 服务器上有 fail2ban, 连续认证失败会被封禁。
 (2026-11-25 实测: 这条线路到服务器的 SSH 端口大约每 6 次连接有 1 次超时, 其余的 0.1 秒内就连上)
 
-退出码: 0 成功; 1 远程命令失败; 2 密码被拒; 3 连不上; 4 主机密钥与记录不一致
+退出码: 0 成功; 1 远程命令失败; 2 密码被拒; 3 连不上, 或者读不到配置; 4 主机密钥与记录不一致
 """
 import base64
 import hashlib
@@ -31,16 +32,17 @@ CONNECT_TRIES = 5          # 连不上时最多共试几次(只对"还没有发�
 CONNECT_WAIT_SEC = 4
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)                     # -I 模式下脚本所在的目录不在 sys.path 里, 导入同目录的模块要自己加
 sys.stdout.reconfigure(encoding='utf-8')      # 输出里有中文, 统一按 UTF-8 输出
-CRED = os.path.join(HERE, '..', 'deploy_server.py')
-PIN = os.path.join(HERE, '_vps_hostkey.txt')
+import local_config                          # noqa: E402
 
-m = re.search(r'^HOST = "(.*)"\nSSH_PORT = (\d+)\nUSER = "(.*)"\nPWD = "(.*)"$',
-              open(CRED, encoding='utf-8').read(), re.M)
-if not m:
-    print('读不到连接信息:', CRED)
+try:
+    _SSH = local_config.load()['ssh']
+except local_config.ConfigError as e:
+    print('读不到连接信息:', e)
     sys.exit(3)
-HOST, PORT, USER, PWD = m.group(1), int(m.group(2)), m.group(3), m.group(4)
+HOST, PORT, USER, PWD = _SSH['host'], int(_SSH['port']), _SSH['user'], _SSH['password']
+PIN = _SSH['host_key'].strip()               # 记下的主机密钥指纹
 
 
 def fingerprint(key):
@@ -48,23 +50,30 @@ def fingerprint(key):
 
 
 class Pinned(paramiko.MissingHostKeyPolicy):
-    """只接受记录过的主机密钥; 没有记录时(第一次)记下来"""
-
-    def __init__(self):
-        self.first_time = not os.path.exists(PIN)
+    """只接受配置里记下的主机密钥"""
 
     def missing_host_key(self, client, hostname, key):
         fp = fingerprint(key)
-        if self.first_time:
-            open(PIN, 'w', encoding='utf-8').write(fp + '\n')
-            print('[第一次连接, 已记录主机密钥指纹] ' + fp)
-        elif open(PIN, encoding='utf-8').read().strip() != fp:
+        if PIN != fp:
             raise paramiko.SSHException('主机密钥与记录的不一致: ' + fp)
         client.get_host_keys().add(hostname, key.get_name(), key)
 
 
+def print_hostkey():
+    """只做 SSH 握手(不发送密码, 不登录), 打印服务器的主机密钥指纹"""
+    t = paramiko.Transport((HOST, PORT))
+    try:
+        t.start_client(timeout=25)
+        print(fingerprint(t.get_remote_server_key()))
+    finally:
+        t.close()
+
+
 def main():
     cmd, a = sys.argv[1], sys.argv[2:]
+    if cmd == 'hostkey':
+        print_hostkey()
+        return
     # Git Bash 会把以 / 开头的参数改写成 Windows 路径(如 /opt/x -> C:/Program Files/Git/opt/x)。
     # 远程路径被改写后会在服务器上写到错误的位置, 所以这里直接拒绝, 并提示关闭路径改写
     remote_args = {'put': a[1:2], 'get': a[:1], 'mput': a[:1]}.get(cmd, [])

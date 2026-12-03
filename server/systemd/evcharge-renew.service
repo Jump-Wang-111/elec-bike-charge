@@ -4,5 +4,5 @@ Description=evcharge token renewal (trigger mini program re-login, capture via m
 [Service]
 Type=oneshot
 # 一次运行最多点开小程序 3 次(中间最多等 60 秒), 加上连通性检查、自动检查地址、发通知; 给足 10 分钟
-ExecStart=/usr/bin/python3 /opt/mitm/renew.py
+ExecStart=/usr/bin/python3 /opt/evcharge/renew.py
 TimeoutStartSec=10min

@@ -3,7 +3,7 @@
 续期脚本(renew.py)在没截到令牌时调用: 平台换域名(2026-11-28 出过一次, 见契约文档第二十二节)是它唯一能自己修好的故障。
 
 小程序包: 微信电脑版把它放在 applet/packages/<小程序编号>/<版本号>/__APP__.wxapkg, 整个包用小程序编号加密。
-解法和 research/wxapkg_tool.py 相同:
+解法和 research/miniprogram/wxapkg_tool.py 相同:
   开头 6 个字节是 V1MMWX; 接着 1024 字节是 AES-256-CBC 加密的(密钥 = PBKDF2-SHA1(小程序编号, "saltiest", 1000 次, 32 字节),
   初向量 = "the iv: 16 bytes"), 解出来取前 1023 字节; 其余每个字节与小程序编号的倒数第二个字符异或。
   AES 这一步用系统的 openssl 命令做, 这里只要 Python 的标准库。2026-11-30 核对过: 结果与 wxapkg_tool.py 逐字节相同。
@@ -11,7 +11,7 @@
 出现 0 次或不止一次都算读不出来, 不猜。
 
 命令行: python3 platform_check.py            只检查, 输出一行 JSON, 不改任何东西
-        python3 platform_check.py --apply    地址变了才动手: 改配置文件, 重新运行 /usr/local/sbin/evcharge-iptables.sh
+        python3 platform_check.py --apply    地址变了才动手: 改配置文件, 重新运行同目录的 iptables.sh
 退出码: 0 成功; 1 读不出来, 或者要动手而没有做成(原因在输出里)。
 测试时用环境变量 EV_MP_PACKAGES 指定一个代替 /home/wxuser/.xwechat/radium/users 的目录, EV_PLATFORM_CONF 指定配置文件,
 EV_IPTABLES 指定一个代替规则脚本的程序。
@@ -26,12 +26,13 @@ import sys
 import time
 from collections import namedtuple
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # python -I 不会自动加上脚本所在的目录
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)                     # python -I 不会自动加上脚本所在的目录
 import platform_addr  # noqa: E402
 
 MP_APPID = "wx4585a754e4a51df5"                 # 车充安充电助手
 USERS_DIR = "/home/wxuser/.xwechat/radium/users"
-IPTABLES = os.environ.get("EV_IPTABLES") or "/usr/local/sbin/evcharge-iptables.sh"     # EV_IPTABLES 仅供自检
+IPTABLES = os.environ.get("EV_IPTABLES") or os.path.join(HERE, "iptables.sh")     # EV_IPTABLES 仅供自检
 IV = b"the iv: 16 bytes"
 PATTERN = rb'serverUrl:"(https://[^"\s]+/)"'
 Info = namedtuple("Info", "configured package version path")

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""平台的接口地址: 从配置文件 /opt/evcharge/platform.json 读 api_base(形如 https://cdamini.99cda.com/cda-mini-program/)。
+"""平台的接口地址: 从同目录的配置文件 platform.json 读 api_base(形如 https://cdamini.99cda.com/cda-mini-program/)。
 服务器上所有要访问平台的地方都用它, 每次用时现读, 所以改了配置文件不用重启任何服务。
 
 配置文件由谁改: 部署时放进初始值; 之后续期脚本发现小程序换了地址时自动改(见 platform_check.py); 人也可以直接改。
+它是服务器上的状态文件, 不入库; 仓库里留的是模板 platform.example.json。
 
 命令行: python3 platform_addr.py host       只输出主机名(给 iptables.sh 用)
         python3 platform_addr.py api_base   输出完整的接口地址
@@ -14,7 +15,7 @@ import os
 import sys
 from urllib.parse import urlsplit
 
-DEFAULT_CONF = "/opt/evcharge/platform.json"
+DEFAULT_CONF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "platform.json")
 
 
 def conf_path():

@@ -3,4 +3,4 @@ Description=evcharge WeChat login recovery (request quick login when stuck at lo
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/evcharge-wechat-keepalive.sh
+ExecStart=/opt/evcharge/wechat_keepalive.sh

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """全校充电桩名单(school_piles.json)的规则。三处都用这一份, 对"什么算合格"的理解不会走样:
-  - 令牌服务的 GET /piles(补丁 patch_token_store_piles.py): 每次读名单文件时核对
-  - 发布工具 publish_piles.py: 发布之前在本机核对一遍, 上传之后让服务器再核对一遍
+  - 令牌服务的 GET /piles(token_store.py 里的 _piles_load): 每次读名单文件时核对
+  - 发布工具 tools/publish_piles.py: 发布之前在本机核对一遍, 上传之后让服务器再核对一遍
   - 自检 selftest_token_store.py: 用不合格的样例核对上面两处都会拒绝
-部署时这个文件放在服务器的 /opt/mitm/piles_rules.py(和 platform_addr.py 一样的辅助文件), 要和仓库里的逐字节一致。
+这个文件和令牌服务在同一个目录里(服务器上是 /opt/evcharge/piles_rules.py), 仓库里的 server/ 目录和服务器的这个目录一一对应。
 
 名单文件: UTF-8 编码的 JSON 数组, 按名称排序, 每项不多不少是五个字段:
   gid      设备编号, 16 位大写的十六进制, 不重复

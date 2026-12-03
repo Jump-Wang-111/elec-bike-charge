@@ -6,7 +6,7 @@ renew.py 的所有对外动作都在类 Ops 里; 这里用一个子类把它们�
   跳过 / 只推送 / 一次成功 / 网络波动(不计数不通知) / 各种真故障(三次都失败后只通知一次) / 恢复后通知 /
   自动检查出地址变了并修好(立刻重试、通知) / 修了还不行 / 自动检查自己出错 / 通知发不出去 / 脚本自己出错
 
-用法: python -I mitm/selftest_renew.py       退出码: 0 全部通过; 1 有没通过的
+用法: python -I server/selftest_renew.py       退出码: 0 全部通过; 1 有没通过的
 """
 import base64
 import contextlib

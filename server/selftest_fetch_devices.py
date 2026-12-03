@@ -9,8 +9,8 @@
   5. 一开始令牌就不可用: 不发请求, 直接 skip
   6. 其他错误码(400): 不重试, 整体失败, 旧表原样保留
   7. 读不到平台的接口地址(配置文件不在): 不发请求, 直接 skip
-用法: python -I mitm/selftest_fetch_devices.py [被测脚本]      默认测同目录下的 fetch_devices.py
-被测脚本从 platform_addr.py 读平台的接口地址, 那个文件要与被测脚本在同一个目录里(或在自检脚本旁边)。
+用法: python -I server/selftest_fetch_devices.py [被测脚本]      默认测同目录下的 fetch_devices.py
+被测脚本原样拷进一个临时目录里运行(不改写它): 它按自己所在的位置找 data/last_token.json、data/devices.json 和 platform_addr.py。
 平台的接口地址写进一个临时的配置文件, 指向这里的模拟接口。
 """
 import http.server
@@ -104,20 +104,13 @@ def run(state, probe='00', conf=True):
     """在临时目录里跑一次被测脚本(令牌文件、输出文件、配置文件都换成临时的)。
     conf=False 时不给配置文件(被测脚本应当 skip)。返回 (退出码, 输出, 请求列表, 输出文件内容)"""
     d = tempfile.mkdtemp().replace('\\', '/')
-    state.token_file = d + '/last_token.json'
+    os.makedirs(d + '/data')                      # 被测脚本按自己所在的位置找数据文件: data/last_token.json、data/devices.json
+    state.token_file = d + '/data/last_token.json'
     write_token(state.token_file, A, probe)
-    open(d + '/devices.json', 'wb').write(OLD_TABLE)
+    open(d + '/data/devices.json', 'wb').write(OLD_TABLE)
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), state.handler())
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    src = open(SCRIPT, encoding='utf-8').read()
-    reps = {'TOKEN_FILE = "/opt/mitm/data/last_token.json"': 'TOKEN_FILE = "%s/last_token.json"' % d,
-            'OUT = "/opt/mitm/data/devices.json"': 'OUT = "%s/devices.json"' % d}
-    for a, b in reps.items():
-        if src.count(a) != 1:
-            print('被测脚本里找不到(或不唯一):', a)
-            sys.exit(2)
-        src = src.replace(a, b)
-    open(d + '/run.py', 'w', encoding='utf-8').write(src)
+    open(d + '/run.py', 'w', encoding='utf-8').write(open(SCRIPT, encoding='utf-8').read())     # 原样的源码, 不改写
     shutil.copyfile(ADDR, d + '/platform_addr.py')
     open(d + '/platform.json', 'w', encoding='utf-8').write('{"api_base": "http://127.0.0.1:%d/"}' % srv.server_address[1])
     env = dict(os.environ, EV_PLATFORM_CONF=d + ('/platform.json' if conf else '/no_such_config.json'))
@@ -125,7 +118,7 @@ def run(state, probe='00', conf=True):
     srv.shutdown()
     srv.server_close()
     out = r.stdout.decode('utf-8', 'replace') + r.stderr.decode('utf-8', 'replace')
-    with open(d + '/devices.json', 'rb') as f:
+    with open(d + '/data/devices.json', 'rb') as f:
         table = f.read()
     shutil.rmtree(d, ignore_errors=True)
     return r.returncode, out, list(state.requests), table

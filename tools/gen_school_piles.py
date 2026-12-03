@@ -1,16 +1,16 @@
-"""把平台的"附近设备"查询结果和仓库里的全校名单(research/school_piles.json)比较, 报告差别。2026-12-02 起不再直接生成名单:
-名单在服务器上维护(契约文档第二十六、二十七节), 改名单是手工改这个文件, 再用 mitm/publish_piles.py 发布。
+"""把平台的"附近设备"查询结果和仓库里的全校名单(server/school_piles.json)比较, 报告差别。2026-12-02 起不再直接生成名单:
+名单在服务器上维护(契约文档第二十六、二十七节), 改名单是手工改这个文件, 再用 tools/publish_piles.py 发布。
 这个脚本用来回答"平台上有没有名单里还没有的桩": 它给出候选, 加不加由人决定。
 
-数据来源: research/mitm/dump_nearby.sh 的输出(在服务器上向平台查学校周边的设备):
-    python -I research/mitm/vps.py sh research/mitm/dump_nearby.sh > <输出文件>
-    python -I research/gen_school_piles.py <输出文件>
+数据来源: tools/dump_nearby.sh 的输出(在服务器上向平台查学校周边的设备):
+    python -I tools/vps.py sh tools/dump_nearby.sh > <输出文件>
+    python -I tools/gen_school_piles.py <输出文件>
 
 候选规则(三条同时满足): 名称含"理工"; 坐标在校园范围内(纬度 39.9535~39.9668, 经度 116.3080~116.3240); 运营商 100664。
 报告三类:
   1. 候选里不在名单里的: 平台这次返回了、坐标也在校园里, 名单里却没有的桩(可以加进名单, 用平台给的坐标)
   2. 名单里不在候选里的: 可能拆了, 也可能平台的坐标登记错了(平台这次返回了它、名称也像学校的, 只是坐标出界——单独列出来,
-     加进名单时坐标先用默认位置, 规则见 mitm/piles_rules.py), 也可能是平台根本不返回它(没有登记坐标的桩查不到)
+     加进名单时坐标先用默认位置, 规则见 server/piles_rules.py), 也可能是平台根本不返回它(没有登记坐标的桩查不到)
   3. 两边都有、名称变了的
 注意: 平台的这个查询不返回学校所有的桩(没有登记坐标的桩查不到), 所以第 2 类里"平台没有返回"不等于"不存在"。
 """
@@ -18,13 +18,14 @@ import json
 import os
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mitm'))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))          # tools/ -> 项目根目录
+sys.path.insert(0, os.path.join(ROOT, 'server'))
 import piles_rules  # noqa: E402
 
 CENTER_NAME = '北京理工大学中关村校区'
 S, N, W, E = piles_rules.AREA[0], piles_rules.AREA[1], piles_rules.AREA[2], piles_rules.AREA[3]   # 校园范围的南、北纬度和西、东经度
 OPERATOR = '100664'
-LIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'school_piles.json')
+LIST = os.path.join(ROOT, 'server', 'school_piles.json')
 
 
 def in_campus(e):

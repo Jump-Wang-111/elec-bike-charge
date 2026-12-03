@@ -13,7 +13,7 @@
 重试两次仍拿不到可用令牌, 或遇到其他错误, 整体失败并保留旧表。
 
 以 mitm 用户运行: 它的出站流量不在本机重定向规则之内, 直连平台。
-平台的接口地址从 /opt/evcharge/platform.json 读(见 platform_addr.py), 每次运行时现读。
+平台的接口地址从同目录的 platform.json 读(见 platform_addr.py), 每次运行时现读。
 """
 import json
 import os
@@ -22,15 +22,16 @@ import time
 import urllib.parse
 import urllib.request
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # python -I 不会自动加上脚本所在的目录
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)                                        # python -I 不会自动加上脚本所在的目录
 import platform_addr  # noqa: E402
 
 CENTER = "116.313,39.949"        # 北京理工大学中关村校区 (经度,纬度)
 RADIUS = "10000"                 # 米
 PAGE = 500                       # 每页条数
 MAX_PAGES = 12                   # 最多 6000 条, 防止异常时无限翻页
-TOKEN_FILE = "/opt/mitm/data/last_token.json"
-OUT = "/opt/mitm/data/devices.json"
+TOKEN_FILE = os.path.join(HERE, "data", "last_token.json")
+OUT = os.path.join(HERE, "data", "devices.json")
 TOKEN_RETRY_WAITS = (3, 10)      # 某一页因令牌失败时, 分别等待这么多秒再重试
 
 

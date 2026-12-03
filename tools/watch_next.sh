@@ -17,17 +17,17 @@ journalctl -u evcharge-mitm --since "-25 min" --no-pager -o short-iso | grep -E 
 echo "== last_token.json(令牌打码)"
 python3 - <<'PY'
 import json, time
-d = json.load(open('/opt/mitm/data/last_token.json'))
+d = json.load(open('/opt/evcharge/data/last_token.json'))
 print('   ', {k: (v[:4] + '…' if isinstance(v, str) and k in ('openId', 'authorization') else v) for k, v in d.items()})
 print('    距换令牌 %d 秒' % (time.time() - d['ts'] / 1000))
 PY
 echo "== 令牌服务里存的是不是文件里的这个令牌"
-KEY=$(sed -n 's/^ACCESS_KEY = "\([0-9a-f]*\)".*/\1/p' /opt/evcharge/token_store.py)     # 运行时读, 不写死
-[ -n "$KEY" ] || { echo "读不到令牌服务的密钥(/opt/evcharge/token_store.py 里没有 ACCESS_KEY)"; exit 1; }
+KEY=$(python3 -c 'import json; print(json.load(open("/opt/evcharge/secrets.json"))["token_key"])' 2>/dev/null)     # 运行时从服务器上的 secrets.json 读, 不写死
+[ -n "$KEY" ] || { echo "读不到令牌服务的密钥(/opt/evcharge/secrets.json 里没有 token_key)"; exit 1; }
 python3 - "$KEY" <<'PY'
 import json, sys, urllib.request
 o = json.load(urllib.request.urlopen('http://127.0.0.1:8734/token?key=' + sys.argv[1], timeout=5))
-d = json.load(open('/opt/mitm/data/last_token.json'))
+d = json.load(open('/opt/evcharge/data/last_token.json'))
 print('   相同' if o.get('authorization') == d['authorization'] and o.get('openId') == d['openId'] else '   不同!')
 PY
 for u in evcharge-mitm token_store evcharge-wechat; do printf '   %-18s %s\n' "$u" "$(systemctl is-active $u)"; done

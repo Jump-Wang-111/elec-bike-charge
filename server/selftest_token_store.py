@@ -1,33 +1,27 @@
-"""本地演练(不连服务器): 用服务器版 token_store.py 的一份拷贝, 验证
-  1. 十个补丁脚本能依次打上: 先增加 GET /devices 接口(patch_token_store.py), 再给它增加按设备编号过滤
-     (patch_token_store_gids.py), 再增加现场记录的桩位置 POST /fix 和 GET /fixes(patch_token_store_fixes.py),
-     再增加 App 更新的 GET /app/latest 和 GET /app/apk(patch_token_store_app.py), 再打开保持连接
-     (patch_token_store_keepalive.py), 再关掉 Nagle(patch_token_store_nodelay.py), 再增加 App 经由令牌服务查询平台的接口
-     (patch_token_store_proxy.py), 再增加全校名单的 GET /piles(patch_token_store_piles.py), 再加概况补查和扫码接受插口码
-     (patch_token_store_byid.py), 最后修日志脱敏的缺陷(patch_token_store_logmask.py: 密钥不在第一个参数位置时也打码)。
-     每个补丁都只新增行, 不删除也不改动原有任何一行; 重复执行是幂等的
-  2. 打完补丁的服务: /devices 的行为(整张表、按编号过滤、各种错误情况), 以及原有接口没有被改坏
-  3. /fix 与 /fixes: 检查(编号、范围、精度、名字、请求体大小)、分组(一组、两组、并列取先记录的、与上传先后无关)、
+"""本地回归测试(不连服务器): 被测的是同目录的 token_store.py 本身, 不改写它。
+做法: 在临时目录里照服务器上的样子摆一个目录(相当于服务器上的 /opt/evcharge/): 同目录的 access_key.py、piles_rules.py、
+platform_addr.py 是仓库里的原样拷贝, secrets.json 里是测试密钥, 数据文件是测试用的。启动实例时只把端口换成临时的;
+测"保持连接"和"代理接口"时另有三处为了不让测试等太久而改短的数值(写在那一段的开头), 测"概况补查的上限"时改一处。
+检查的内容:
+  1. /devices 的行为(整张表、按编号过滤、各种错误情况), 以及原有接口没有被改坏
+  2. /fix 与 /fixes: 检查(编号、范围、精度、名字、请求体大小)、分组(一组、两组、并列取先记录的、与上传先后无关)、
      名字的整理和排列、文件(临时文件不残留、损坏、写盘失败、100 条上限)、维护工具 fixes_tool.py、
      20 个请求同时上传、与另一份独立计算的分组结果逐项比对、服务重启后数据还在、限速对新接口也生效
-  4. App 更新: 没发布、发布(app_release.py)、/app/latest 的各项信息、/app/apk 整包下载逐字节一致、
+  3. App 更新: 没发布、发布(app_release.py)、/app/latest 的各项信息、/app/apk 整包下载逐字节一致、
      各种 Range(开头、中间到末尾、末尾一段、起点超出、写得不对)、版本信息损坏、安装包不在或大小对不上、
      发布三版只留两版、回退、七种不合格的发布都被拒绝、撤掉发布、服务重启后还在、限速
-  5. 保持连接(HTTP/1.1): 同一条连接上连续请求各个接口, 每个应答都带 Content-Length; 空闲的连接到时间被服务器关掉;
+  4. 保持连接(HTTP/1.1): 同一条连接上连续请求各个接口, 每个应答都带 Content-Length; 空闲的连接到时间被服务器关掉;
      HTTP/1.0 的客户端和写坏的请求照旧一问一答
-  6. 代理接口(用一个模拟的平台): 只开放三个接口、字段检查、服务器用自己的 openId 和令牌(App 传的不转发)、
+  5. 代理接口(用一个模拟的平台): 只开放三个接口、字段检查、服务器用自己的 openId 和令牌(App 传的不转发)、
      平台的回答原样转回、令牌不能用且令牌换了就重发一次、没问成就立刻重试一次、两次都不成回 502、
      概况只返回名单里的设备并在缓存时间内共用一份、同时问只问平台一次、不逐条记日志、计数、限速
+  6. 全校名单 /piles: 文件不存在、放进去之后不用重启、ETag 与 304、各种不合格的名单、规则文件找不到
   7. 概况补查: 名单上有、附近回答里没有的设备按编号逐台查并进概况(换算的几项、离线、别的错误不并进去、单桩状态问不成时
      附近的设备照常返回、缓存内共用、上限、名单读不出来时不补查、附近回答里有的不重复查、计数); 扫码接口接受插口码 channel
-用法: python -I mitm/selftest_token_store.py [源文件] [--without-proxy]
-     源文件默认是 mitm/_server_token_store.py(十个补丁都没打的版本, 含密钥, 仅本地使用)。
-     也可以给一份线上文件的拷贝(已带前几个补丁): 此时那几个补丁应报告 already patched, 其余正常打上。
-     在服务器上部署之前, 就是用线上文件的副本来跑一遍。
-     --without-proxy: 不打代理接口的补丁, 也不测代理接口。单独部署"保持连接"补丁时用(那一步线上的文件没有代理接口)。
+用法: python -I server/selftest_token_store.py [另一份 token_store.py 的路径]
+     不带参数时测同目录的 token_store.py; 带参数时测那一份(它照样从摆好的临时目录里找同目录的文件和数据)。
 服务对每个地址每分钟限 60 个请求, 所以检查项分成几个服务实例来跑, 每个实例的计数从头开始。
 """
-import difflib
 import hashlib
 import http.client as httpclient     # 本文件里已经有一个叫 http 的函数, 所以换个名字
 import json
@@ -49,22 +43,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer   # 模拟�
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PY = sys.executable
-NO_PROXY = '--without-proxy' in sys.argv          # 不打、不测代理接口的补丁(见文件开头的用法)
-_args = [a for a in sys.argv[1:] if a != '--without-proxy']
-SRC = _args[0] if _args else os.path.join(HERE, '_server_token_store.py')
+SRC = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, 'token_store.py')     # 被测的文件
 KEY = 'selftest-key-0123456789'
-# 每个补丁预期新增的行数
-ADDED = {'patch_token_store.py': 18, 'patch_token_store_gids.py': 20, 'patch_token_store_fixes.py': 212,
-         'patch_token_store_app.py': 133, 'patch_token_store_keepalive.py': 61, 'patch_token_store_nodelay.py': 1,
-         'patch_token_store_proxy.py': 212, 'patch_token_store_piles.py': 66, 'patch_token_store_byid.py': 65,
-         'patch_token_store_logmask.py': 2}
-# 每个补丁打上之后, 文件里一定有、打之前一定没有的一串字符(用来判断是不是已经打过)
-SENTINEL = {'patch_token_store.py': 'DEVICES_FILE', 'patch_token_store_gids.py': 'def _query',
-            'patch_token_store_fixes.py': 'FIXES_FILE', 'patch_token_store_app.py': 'APP_DIR',
-            'patch_token_store_keepalive.py': 'protocol_version = "HTTP/1.1"',
-            'patch_token_store_nodelay.py': 'disable_nagle_algorithm = True', 'patch_token_store_proxy.py': '_proxy_handle',
-            'patch_token_store_piles.py': 'PILES_FILE', 'patch_token_store_byid.py': 'BYID_MAX',
-            'patch_token_store_logmask.py': '([?&]key=)'}
 # 上传类检查用的桩编号(都是预置名单里真实的编号); 基准点在信息科技实验楼南侧
 G1, G2, G3 = 'FFFF000102078890', 'FFFF000102079310', 'FFFF000102108484'
 G4, G5, G6, G0 = 'FFFF000102075629', 'FFFF000102079077', 'FFFF000102124018', 'FFFF000000000000'
@@ -84,6 +64,7 @@ DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))     # 不�
 
 CONN_ERR = []      # 整个过程中每一次连接层面的失败(状态码 0): 等了多久、哪个请求、异常文字、服务进程当时是否还在
 LIVE = {}          # 正在运行的服务实例: 端口 -> 子进程(出错时用它判断服务进程还在不在)
+TMP = ''           # 本次自检的临时目录(各个实例的错误输出都写在这里)
 
 
 def http(method, url, body=None, probe=False):
@@ -106,21 +87,22 @@ def http(method, url, body=None, probe=False):
 
 
 class Service:
-    """打完补丁的服务的一个运行实例(临时端口, 临时文件, 测试密钥)"""
+    """服务的一个运行实例: 把 run_text(令牌服务的源码)写进 sdir, 端口换成临时的, 在那里运行。
+    sdir 里还摆着同目录的其余文件和数据文件(令牌服务按文件所在的位置找它们)"""
 
-    def __init__(self, run_text, tmp, env=None, log=None):
+    def __init__(self, run_text, sdir, env=None, log=None):
         """env: 额外给子进程的环境变量; log: 把服务的标准输出(日志)写进这个文件, 不给就丢弃"""
         s = socket.socket()
         s.bind(('127.0.0.1', 0))
         self.port = s.getsockname()[1]
         s.close()
-        self.file = '%s/run_%d.py' % (tmp, self.port)
+        self.file = '%s/run_%d.py' % (sdir, self.port)
         open(self.file, 'w', encoding='utf-8').write(run_text.replace('PORT = 8734', 'PORT = %d' % self.port))
         e = dict(os.environ)
         e.update(env or {})
         self.log = open(log, 'ab') if log else subprocess.DEVNULL
-        # 错误输出写文件, 不用管道: 管道没有人读, 写满了子进程就会卡住
-        self.err_file = '%s/err_%d.log' % (tmp, self.port)
+        # 错误输出写文件, 不用管道: 管道没有人读, 写满了子进程就会卡住(都写在 tmp 里, 最后一起检查)
+        self.err_file = '%s/err_%d.log' % (TMP, self.port)
         self.err = open(self.err_file, 'ab')
         self.proc = subprocess.Popen([PY, '-I', self.file], stdout=self.log, stderr=self.err, env=e)
         LIVE[self.port] = self.proc
@@ -278,55 +260,31 @@ def main():
         bad += (not ok)
         print(('PASS' if ok else 'FAIL'), name.ljust(36), detail)
 
+    global TMP
     src = open(SRC, encoding='utf-8').read()
-    tmp = tempfile.mkdtemp().replace('\\', '/')
-    srv = tmp + '/token_store.py'
-    open(srv, 'w', encoding='utf-8').write(src)
-
-    # 1. 依次打七个补丁
-    def apply(script, first_time):
-        before = open(srv, encoding='utf-8').read()
-        r = subprocess.run([PY, '-I', os.path.join(HERE, script), srv], capture_output=True)
-        out = (r.stdout + r.stderr).decode('utf-8', 'replace').strip()
-        check(r.returncode == 0 and (b'patched;' if first_time else b'already patched') in r.stdout,
-              script + (' 打上' if first_time else ' 已打过'), out[:90])
-        after = open(srv, encoding='utf-8').read()
-        if first_time:
-            diff = list(difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm='', n=0))[2:]
-            removed = sum(1 for l in diff if l.startswith('-'))
-            added = sum(1 for l in diff if l.startswith('+'))
-            check(removed == 0, '  原有行未被删除或改动', f'删除/改动 {removed} 行')
-            check(added == ADDED[script], '  新增行数', f'新增 {added} 行 (预期 {ADDED[script]})')
-        else:
-            check(after == before, '  文件内容不变', '')
-        return after
-
-    patches = [p for p in ADDED if not (NO_PROXY and p in ('patch_token_store_proxy.py', 'patch_token_store_piles.py', 'patch_token_store_byid.py'))]   # 名单补丁要用代理补丁的 PROXY_DIR; 补查补丁要用名单补丁的 _piles_load
-    for script in patches:
-        apply(script, SENTINEL[script] not in src)
-    new = open(srv, encoding='utf-8').read()
-    for script in patches:                      # 再执行一遍: 幂等
-        apply(script, False)
-    check(open(srv, encoding='utf-8').read() == new, '%d 个补丁重复执行后内容不变' % len(patches), '')
-
-    # 2. 启动打完补丁的服务(换成临时端口、临时路径、测试密钥)
-    dev_file, state_file = tmp + '/devices.json', tmp + '/state.json'
-    fix_file, fix_lock = tmp + '/fixes.json', tmp + '/fixes.lock'
-    app_dir = tmp + '/app'
-    piles_file = tmp + '/school_piles.json'
-    run = re.sub(r'^ACCESS_KEY = .*$', f'ACCESS_KEY = "{KEY}"', new, flags=re.M)
-    paths = [('"/opt/mitm/data/devices.json"', dev_file), ('"/opt/evcharge/token.json"', state_file),
-             ('"/opt/evcharge/fixes.json"', fix_file), ('"/opt/evcharge/fixes.lock"', fix_lock),
-             ('"/opt/evcharge/app"', app_dir)]
-    if not NO_PROXY:
-        paths.append(('"/opt/evcharge/school_piles.json"', piles_file))
-    for a, b in paths:
-        check(run.count(a) == 1, '路径在文件里恰好出现一次', a)
-        run = run.replace(a, f'"{b}"')
+    check('ACCESS_KEY = access_key.load()' in src and '/opt/mitm' not in src and 'ACCESS_KEY = "' not in src,
+          '被测的文件: 密钥从同目录的 secrets.json 读, 数据路径按文件自己所在的位置算, 源码里没有密钥', '')
+    global TMP
+    TMP = tmp = tempfile.mkdtemp().replace('\\', '/')     # 本次自检的临时目录
+    SDIR = tmp + '/server'                       # 相当于服务器上的 /opt/evcharge: 令牌服务就在这个目录里运行
+    EMPTY = tmp + '/no_rules'                    # 一个缺少 piles_rules.py 的目录(测"规则文件找不到时")
+    for d in (SDIR + '/data', EMPTY):
+        os.makedirs(d)
+    for f in ('access_key.py', 'piles_rules.py', 'platform_addr.py'):
+        shutil.copyfile(os.path.join(HERE, f), SDIR + '/' + f)
+    shutil.copyfile(os.path.join(HERE, 'access_key.py'), EMPTY + '/access_key.py')
+    for d in (SDIR, EMPTY):
+        open(d + '/secrets.json', 'w', encoding='utf-8').write(json.dumps({'token_key': KEY}))
+    run = src                                    # 原样的源码; Service 启动实例时只把端口换成临时的
+    dev_file, state_file = SDIR + '/data/devices.json', SDIR + '/token.json'      # 令牌服务读写的几个文件(测试直接改它们)
+    fix_file, fix_lock = SDIR + '/fixes.json', SDIR + '/fixes.lock'
+    app_dir, piles_file = SDIR + '/app', SDIR + '/school_piles.json'
+    check(not os.path.exists(dev_file) and not os.path.exists(fix_file) and not os.path.exists(state_file),
+          '数据文件一开始都不存在', '')
 
     svc = None
     try:
-        svc = Service(run, tmp)
+        svc = Service(run, SDIR)
         check(svc.up, '服务能启动', svc.why_down())
         if svc.up:
             base = svc.base
@@ -414,7 +372,7 @@ def main():
                 """换一个新的实例(限速计数从头开始)"""
                 nonlocal svc
                 svc.stop()
-                svc = Service(run, tmp)
+                svc = Service(run, SDIR)
                 check(svc.up, title, svc.why_down())
                 return svc.base
 
@@ -835,20 +793,19 @@ def main():
         conf = tmp + '/platform.json'
         open(conf, 'w', encoding='utf-8').write(json.dumps({'api_base': mock.base + '/'}))
         log_file = tmp + '/service.log'
-        edits = [('timeout = 65', 'timeout = 3'), ('"/opt/mitm"', '"%s"' % HERE.replace('\\', '/')),
-                 ('PROXY_CACHE_SEC = 10.0', 'PROXY_CACHE_SEC = 2.0'), ('PROXY_TIMEOUT = 10.0', 'PROXY_TIMEOUT = 2.0')]
-        if NO_PROXY:
-            edits = edits[:1]                   # 没有代理接口时, 文件里没有后面这三项
+        # 这一段用一份改小了几个数值的拷贝(只是为了让测试不用等): 空闲连接 65 秒 -> 3 秒, 概况缓存 10 秒 -> 2 秒, 向平台问一次 10 秒 -> 2 秒
+        edits = [('timeout = 65', 'timeout = 3'), ('PROXY_CACHE_SEC = 10.0', 'PROXY_CACHE_SEC = 2.0'),
+                 ('PROXY_TIMEOUT = 10.0', 'PROXY_TIMEOUT = 2.0')]
         run2 = run
         for a, b in edits:
-            check(run.count(a) == 1, '新补丁的设置在文件里恰好出现一次', a)
+            check(run.count(a) == 1, '这一段要改小的数值在文件里恰好出现一次', a)
             run2 = run2.replace(a, b)
 
         def restart2(title, env):
             nonlocal svc
             if svc is not None:
                 svc.stop()
-            svc = Service(run2, tmp, env=env, log=log_file)
+            svc = Service(run2, SDIR, env=env, log=log_file)
             check(svc.up, title, svc.why_down())
             return svc.base
 
@@ -898,8 +855,6 @@ def main():
                ('GET', '/ping', None, 200),
                ('POST', '/platform/chargingBike.do?key=' + KEY, form(operatorId='100664', GID=G1), 200),
                ('GET', '/ping', None, 200)]
-        if NO_PROXY:                            # 没有代理接口时去掉那两个请求; 末尾两个请求仍是"没读请求体的 403"和"/ping"
-            seq = [s for s in seq if not s[1].startswith('/platform/')]
         res = [keep(*s[:3]) for s in seq]
         def logtail():
             svc.log.flush()
@@ -910,7 +865,7 @@ def main():
               str([(r[2], len(r[1])) for r in res]))
         check(all(r[3] is None and r[4] == 11 for r in res), '保持连接: 每个应答都是 HTTP/1.1, 没有要求关闭连接', str([(r[3], r[4]) for r in res]))
         check(bool(sock0) and conn.sock is sock0[0], '保持连接: %d 个请求用的是同一个套接字, 中间没有重新建连接' % len(seq), '')
-        tail = [r[0] for r in res[-3:]] if not NO_PROXY else [r[0] for r in res[-2:]]
+        tail = [r[0] for r in res[-3:]]
         check(all(c == 200 for c in tail),
               '保持连接: 前一个请求没读请求体就应答了(404、403), 下一个请求照常被正确解析(剩余的请求体被读完丢掉)', str([r[0] for r in res[10:]]))
         time.sleep(3.5)
@@ -941,387 +896,388 @@ def main():
         data = raw(b'PUT /ping HTTP/1.1\r\nHost: x\r\n\r\n')
         check(data.startswith(b'HTTP/1.1 501'), '不支持的方法(PUT): 回 501, 连接被关掉', data[:40])
 
-        if not NO_PROXY:          # 单独部署"保持连接"补丁时线上的文件没有代理接口, 这一段不测
-            # ---- 代理接口: 没开放的接口、密钥、字段 ----
-            c, o = pj('POST', base + '/platform/other.do' + k, form(a=1))
-            check(c == 404 and '没有这个接口' in o.get('msg', ''), '代理: 没有开放的接口回 404', f'{c} {o}')
-            errors = 0        # 到现在为止, 预期回 502 或 503 的请求的个数(/platform/stats 里的 errors 应当等于它)
+        # ---- 代理接口: 没开放的接口、密钥、字段 ----
+        c, o = pj('POST', base + '/platform/other.do' + k, form(a=1))
+        check(c == 404 and '没有这个接口' in o.get('msg', ''), '代理: 没有开放的接口回 404', f'{c} {o}')
+        errors = 0        # 到现在为止, 预期回 502 或 503 的请求的个数(/platform/stats 里的 errors 应当等于它)
 
-            def rejected(url, body, want, name, words=''):
-                """发一个预期被拒绝的请求: 核对状态码和原因"""
-                c, o = pj('POST', url, body)
-                check(c == want and o.get('ok') is False and words in o.get('msg', ''), '代理: ' + name, f'{c} {o.get("msg", o)}')
+        def rejected(url, body, want, name, words=''):
+            """发一个预期被拒绝的请求: 核对状态码和原因"""
+            c, o = pj('POST', url, body)
+            check(c == want and o.get('ok') is False and words in o.get('msg', ''), '代理: ' + name, f'{c} {o.get("msg", o)}')
 
-            rejected(PC, form(operatorId='100664', GID=G1), 403, '没带密钥回 403')
-            rejected(PC + '?key=wrong', form(operatorId='100664', GID=G1), 403, '密钥不对回 403')
-            rejected(PC + k, form(operatorId='100664'), 400, '缺 GID 回 400, 说明原因', 'GID')
-            rejected(PC + k, form(operatorId='100664', GID='xyz'), 400, 'GID 不是 16 位回 400', 'GID')
-            rejected(PC + k, form(operatorId='abc', GID=G1), 400, 'operatorId 不是数字回 400', 'operatorId')
-            rejected(PC + k, b'', 400, '请求体是空的回 400', 'operatorId')
-            rejected(PQ + k, form(qrCodeType='url', qrCode=QR), 400, 'qrCodeType 不是 device 或 channel 回 400', 'qrCodeType')
-            rejected(PQ + k, form(qrCodeType='device', qrCode='12'), 400, 'qrCode 不是 16 位数字回 400', 'qrCode')
-            rejected(PO + k, b'', 400, '概况没有给 gids 回 400', 'gids')
-            rejected(PO + k, form(gids=G1 + ',XYZ'), 400, 'gids 里有不合格的编号回 400', 'gids')
-            rejected(PC + k, b'x' * 5000, 413, '请求体超过 4096 字节回 413', '太大')
+        rejected(PC, form(operatorId='100664', GID=G1), 403, '没带密钥回 403')
+        rejected(PC + '?key=wrong', form(operatorId='100664', GID=G1), 403, '密钥不对回 403')
+        rejected(PC + k, form(operatorId='100664'), 400, '缺 GID 回 400, 说明原因', 'GID')
+        rejected(PC + k, form(operatorId='100664', GID='xyz'), 400, 'GID 不是 16 位回 400', 'GID')
+        rejected(PC + k, form(operatorId='abc', GID=G1), 400, 'operatorId 不是数字回 400', 'operatorId')
+        rejected(PC + k, b'', 400, '请求体是空的回 400', 'operatorId')
+        rejected(PQ + k, form(qrCodeType='url', qrCode=QR), 400, 'qrCodeType 不是 device 或 channel 回 400', 'qrCodeType')
+        rejected(PQ + k, form(qrCodeType='device', qrCode='12'), 400, 'qrCode 不是 16 位数字回 400', 'qrCode')
+        rejected(PO + k, b'', 400, '概况没有给 gids 回 400', 'gids')
+        rejected(PO + k, form(gids=G1 + ',XYZ'), 400, 'gids 里有不合格的编号回 400', 'gids')
+        rejected(PC + k, b'x' * 5000, 413, '请求体超过 4096 字节回 413', '太大')
 
-            # ---- 代理接口: 正常的查询 ----
+        # ---- 代理接口: 正常的查询 ----
+        mock.calls.clear()
+        c, o = pj('POST', PC + k, form(operatorId='100664', GID=G1.lower(), openId='evil', authorization='evil'))
+        api, f, auth = mock.calls[-1] if mock.calls else (None, {}, None)
+        check(c == 200 and o.get('ok') is True and o.get('cached') is None and o['platform'] == STATUS_OK,
+              '代理: 单桩状态 200, 平台的回答原样放在 platform 里', f'{c} {str(o)[:160]}')
+        check(api == 'chargingBike.do' and f.get('openId') == 'o1' and f.get('GID') == G1 and f.get('operatorId') == '100664'
+              and str(f.get('timestamp', '')).isdigit() and auth == 'a1' and set(f) == {'openId', 'operatorId', 'GID', 'timestamp'},
+              '代理: 平台收到的是服务器自己的 openId 和令牌, GID 转成大写, timestamp 由服务器填; App 传的 openId、authorization 没有转发',
+              str((api, f, auth))[:120])
+        check(isinstance(o.get('tokenAge'), int) and 0 <= o['tokenAge'] <= 5, '代理: tokenAge 是令牌换完到现在的秒数(和 /ping 一样)', str(o.get('tokenAge')))
+        c, o = pj('POST', PQ + k, form(qrCodeType='device', qrCode=QR))
+        check(c == 200 and o['platform'] == {'code': '00', 'msg': '成功', 'data': {'GID': G1, 'operatorId': '100664', 'deviceModel': 'dpc'}}
+              and mock.calls[-1][0] == 'getChargingBikeByQrCode.do' and set(mock.calls[-1][1]) == {'openId', 'qrCodeType', 'qrCode'}
+              and mock.calls[-1][2] == 'a1',
+              '代理: 扫码查设备 200, 回答原样; 平台收到的字段只有 openId、qrCodeType、qrCode', f'{c} {str(o)[:140]} || 平台收到: {mock.calls[-1]}')
+        c, o = pj('POST', PC + k, form(operatorId='100664', GID=G_BAD))
+        check(c == 200 and o['platform']['code'] == '400' and o['platform']['msg'] == '用户不存在或已注销',
+              '代理: 平台回业务错误码: HTTP 200, 回答原样', str(o.get('platform')))
+
+        # ---- 代理接口: 平台说令牌不能用 ----
+        mock.token = ('o1', 'a2')        # 平台认可的令牌换成了 a2, 令牌服务里还是 a1: 相当于令牌服务里的令牌已经作废
+        mock.calls.clear()
+        c, o = pj('POST', PC + k, form(operatorId='100664', GID=G1))
+        check(c == 200 and o['platform']['code'] == '02' and o['platform']['msg'] == '用户令牌校验失败' and len(mock.calls) == 1,
+              '代理: 平台说令牌不能用、令牌服务里的令牌没有换: 原样转回, 不重发', str(o.get('platform')))
+        mock.token = ('o1', 'a3')
+        mock.on_call = lambda: http('POST', U, json.dumps({'openId': 'o1', 'authorization': 'a3'}).encode())   # 平台回答的同时, 令牌服务里换进了新令牌
+        mock.calls.clear()
+        c, o = pj('POST', PC + k, form(operatorId='100664', GID=G1))
+        check(c == 200 and o['platform']['code'] == '00' and [x[2] for x in mock.calls] == ['a1', 'a3'],
+              '代理: 平台说令牌不能用、令牌服务里的令牌这期间换了: 用新令牌重发一次', str([x[2] for x in mock.calls]))
+
+        # ---- 代理接口: 服务器没有问成平台 ----
+        for name, attr in (('平台断开连接', 'fail'), ('平台回 HTTP 500', 'http500'), ('平台回的不是 JSON', 'garbage')):
             mock.calls.clear()
-            c, o = pj('POST', PC + k, form(operatorId='100664', GID=G1.lower(), openId='evil', authorization='evil'))
-            api, f, auth = mock.calls[-1] if mock.calls else (None, {}, None)
-            check(c == 200 and o.get('ok') is True and o.get('cached') is None and o['platform'] == STATUS_OK,
-                  '代理: 单桩状态 200, 平台的回答原样放在 platform 里', f'{c} {str(o)[:160]}')
-            check(api == 'chargingBike.do' and f.get('openId') == 'o1' and f.get('GID') == G1 and f.get('operatorId') == '100664'
-                  and str(f.get('timestamp', '')).isdigit() and auth == 'a1' and set(f) == {'openId', 'operatorId', 'GID', 'timestamp'},
-                  '代理: 平台收到的是服务器自己的 openId 和令牌, GID 转成大写, timestamp 由服务器填; App 传的 openId、authorization 没有转发',
-                  str((api, f, auth))[:120])
-            check(isinstance(o.get('tokenAge'), int) and 0 <= o['tokenAge'] <= 5, '代理: tokenAge 是令牌换完到现在的秒数(和 /ping 一样)', str(o.get('tokenAge')))
-            c, o = pj('POST', PQ + k, form(qrCodeType='device', qrCode=QR))
-            check(c == 200 and o['platform'] == {'code': '00', 'msg': '成功', 'data': {'GID': G1, 'operatorId': '100664', 'deviceModel': 'dpc'}}
-                  and mock.calls[-1][0] == 'getChargingBikeByQrCode.do' and set(mock.calls[-1][1]) == {'openId', 'qrCodeType', 'qrCode'}
-                  and mock.calls[-1][2] == 'a1',
-                  '代理: 扫码查设备 200, 回答原样; 平台收到的字段只有 openId、qrCodeType、qrCode', f'{c} {str(o)[:140]} || 平台收到: {mock.calls[-1]}')
-            c, o = pj('POST', PC + k, form(operatorId='100664', GID=G_BAD))
-            check(c == 200 and o['platform']['code'] == '400' and o['platform']['msg'] == '用户不存在或已注销',
-                  '代理: 平台回业务错误码: HTTP 200, 回答原样', str(o.get('platform')))
-
-            # ---- 代理接口: 平台说令牌不能用 ----
-            mock.token = ('o1', 'a2')        # 平台认可的令牌换成了 a2, 令牌服务里还是 a1: 相当于令牌服务里的令牌已经作废
-            mock.calls.clear()
+            setattr(mock, attr, 1)
             c, o = pj('POST', PC + k, form(operatorId='100664', GID=G1))
-            check(c == 200 and o['platform']['code'] == '02' and o['platform']['msg'] == '用户令牌校验失败' and len(mock.calls) == 1,
-                  '代理: 平台说令牌不能用、令牌服务里的令牌没有换: 原样转回, 不重发', str(o.get('platform')))
-            mock.token = ('o1', 'a3')
-            mock.on_call = lambda: http('POST', U, json.dumps({'openId': 'o1', 'authorization': 'a3'}).encode())   # 平台回答的同时, 令牌服务里换进了新令牌
+            check(c == 200 and o['platform']['code'] == '00' and len(mock.calls) == 2 and [x[2] for x in mock.calls] == ['a3', 'a3'],
+                  '代理: 第一次%s: 立刻用同一个令牌重发一次, 第二次成功' % name, str([x[2] for x in mock.calls]))
+        for name, attr, n in (('平台两次都断开连接', 'fail', 2), ('平台两次都回 HTTP 500', 'http500', 2),
+                              ('平台两次回的都不是 JSON', 'garbage', 2), ('平台两次都不回应(超时)', 'delay', 3.0)):
             mock.calls.clear()
+            setattr(mock, attr, n)
+            errors += 1
             c, o = pj('POST', PC + k, form(operatorId='100664', GID=G1))
-            check(c == 200 and o['platform']['code'] == '00' and [x[2] for x in mock.calls] == ['a1', 'a3'],
-                  '代理: 平台说令牌不能用、令牌服务里的令牌这期间换了: 用新令牌重发一次', str([x[2] for x in mock.calls]))
-
-            # ---- 代理接口: 服务器没有问成平台 ----
-            for name, attr in (('平台断开连接', 'fail'), ('平台回 HTTP 500', 'http500'), ('平台回的不是 JSON', 'garbage')):
-                mock.calls.clear()
-                setattr(mock, attr, 1)
-                c, o = pj('POST', PC + k, form(operatorId='100664', GID=G1))
-                check(c == 200 and o['platform']['code'] == '00' and len(mock.calls) == 2 and [x[2] for x in mock.calls] == ['a3', 'a3'],
-                      '代理: 第一次%s: 立刻用同一个令牌重发一次, 第二次成功' % name, str([x[2] for x in mock.calls]))
-            for name, attr, n in (('平台两次都断开连接', 'fail', 2), ('平台两次都回 HTTP 500', 'http500', 2),
-                                  ('平台两次回的都不是 JSON', 'garbage', 2), ('平台两次都不回应(超时)', 'delay', 3.0)):
-                mock.calls.clear()
-                setattr(mock, attr, n)
-                errors += 1
-                c, o = pj('POST', PC + k, form(operatorId='100664', GID=G1))
-                mock.delay = 0.0
-                check(c == 502 and '重试一次' in o.get('msg', '') and len(mock.calls) == 2,
-                      '代理: %s: 502, 原因里写明已经重试过一次' % name, f'{c} {o.get("msg")}')
-
-            # ---- 代理接口: 全校页概况 ----
-            mock.calls.clear()
-            c, o = pj('POST', PO + k, form(gids=G1 + ',' + G2.lower() + ',' + G1))        # 有重复的、有小写的
-            got = o.get('platform', {}).get('data', {}).get('deviceList', [])
-            check(c == 200 and o.get('cached') == 0.0 and [e['GID'] for e in got] == [G1, G2] and o['platform']['code'] == '00'
-                  and o['platform']['msg'] == '查询成功' and o['platform']['data'].get('total') == 5,
-                  '代理: 概况只返回名单里的设备(去重、不分大小写), 平台回答里别的字段原样保留', str(got)[:80])
-            f = mock.calls[0][1]
-            check(mock.calls[0][0] == 'getNearDevice.do' and f['latitudeAndLongitude'] == '116.316,39.960' and f['distance'] == '1500'
-                  and f['offSet'] == '0' and f['pageSize'] == '500' and f['operatorId'] == '100664' and f['openId'] == 'o1'
-                  and str(f.get('timestamp', '')).isdigit() and len(f) == 7,
-                  '代理: 概况向平台查的参数是服务器里写死的那一组(学校中心 1.5 公里), 加上 openId 和 timestamp', str(f))
-            c, o2 = pj('POST', PO + k, form(gids=G3))
-            check(c == 200 and [e['GID'] for e in o2['platform']['data']['deviceList']] == [G3] and 0 <= o2['cached'] <= 2
-                  and len(mock.calls) == 1, '代理: 缓存时间内(测试里 2 秒)再问概况: 不问平台, 用同一份回答, 只返回这次要的设备; cached 是几秒前取的',
-                  f"{o2.get('cached')} 平台被问 {len(mock.calls)} 次")
-            time.sleep(2.2)
-            c, o3 = pj('POST', PO + k, form(gids=G1))
-            check(c == 200 and o3['cached'] == 0.0 and len(mock.calls) == 2, '代理: 过了缓存时间再问: 重新问平台', f"{o3.get('cached')} {len(mock.calls)}")
-            time.sleep(2.2)               # 等缓存过期, 下面的请求才会真的去问平台
-            mock.token = ('o1', 'a9')
-            mock.calls.clear()
-            c, o = pj('POST', PO + k, form(gids=G1))
-            check(c == 200 and o['platform']['code'] == '02' and o.get('cached') is None, '代理: 概况--平台说令牌不能用(令牌没换): 原样转回, 不缓存', str(o))
-            c, o = pj('POST', PO + k, form(gids=G1))
-            check(len(mock.calls) == 2, '代理: 概况--上一次的回答没有被缓存, 这一次又问了平台', str(len(mock.calls)))
-            mock.token = ('o1', 'a3')
-            mock.calls.clear()
-            mock.delay = 0.6
-            results = []
-
-            def one():
-                results.append(pj('POST', PO + k, form(gids=G1))[0])
-
-            ts = [threading.Thread(target=one) for _ in range(5)]
-            for t in ts:
-                t.start()
-            for t in ts:
-                t.join()
             mock.delay = 0.0
-            check(results == [200] * 5 and len(mock.calls) == 1, '代理: 5 个请求同时问概况, 平台只被问了一次, 5 个都拿到回答', str(results))
+            check(c == 502 and '重试一次' in o.get('msg', '') and len(mock.calls) == 2,
+                  '代理: %s: 502, 原因里写明已经重试过一次' % name, f'{c} {o.get("msg")}')
 
-            # ---- 代理接口: 服务器自己的问题 ----
-            os.remove(state_file)          # 新实例启动时会从状态文件读回令牌; 这次要的是"还没有令牌", 先删掉它
-            base = restart2('代理: 换一个新实例(令牌服务里还没有令牌)', {'EV_PLATFORM_CONF': conf})
-            PCk = base + '/platform/chargingBike.do' + k
-            errors += 1
-            c, o = pj('POST', PCk, form(operatorId='100664', GID=G1))
-            check(c == 503 and '还没有令牌' in o.get('msg', ''), '代理: 令牌服务里还没有令牌: 503, 说明原因', f'{c} {o}')
-            http('POST', base + '/update?key=' + KEY, json.dumps({'openId': 'o1', 'authorization': 'a3'}).encode())
-            base = restart2('代理: 换一个新实例(平台的接口地址读不到)', {'EV_PLATFORM_CONF': tmp + '/no-such-platform.json'})
-            errors += 1
-            c, o = pj('POST', base + '/platform/chargingBike.do' + k, form(operatorId='100664', GID=G1))
-            check(c == 503 and '平台的接口地址' in o.get('msg', ''), '代理: 服务器读不到平台的接口地址(配置文件不在): 503, 说明原因', f'{c} {o.get("msg")}')
+        # ---- 代理接口: 全校页概况 ----
+        mock.calls.clear()
+        c, o = pj('POST', PO + k, form(gids=G1 + ',' + G2.lower() + ',' + G1))        # 有重复的、有小写的
+        got = o.get('platform', {}).get('data', {}).get('deviceList', [])
+        check(c == 200 and o.get('cached') == 0.0 and [e['GID'] for e in got] == [G1, G2] and o['platform']['code'] == '00'
+              and o['platform']['msg'] == '查询成功' and o['platform']['data'].get('total') == 5,
+              '代理: 概况只返回名单里的设备(去重、不分大小写), 平台回答里别的字段原样保留', str(got)[:80])
+        f = mock.calls[0][1]
+        check(mock.calls[0][0] == 'getNearDevice.do' and f['latitudeAndLongitude'] == '116.316,39.960' and f['distance'] == '1500'
+              and f['offSet'] == '0' and f['pageSize'] == '500' and f['operatorId'] == '100664' and f['openId'] == 'o1'
+              and str(f.get('timestamp', '')).isdigit() and len(f) == 7,
+              '代理: 概况向平台查的参数是服务器里写死的那一组(学校中心 1.5 公里), 加上 openId 和 timestamp', str(f))
+        c, o2 = pj('POST', PO + k, form(gids=G3))
+        check(c == 200 and [e['GID'] for e in o2['platform']['data']['deviceList']] == [G3] and 0 <= o2['cached'] <= 2
+              and len(mock.calls) == 1, '代理: 缓存时间内(测试里 2 秒)再问概况: 不问平台, 用同一份回答, 只返回这次要的设备; cached 是几秒前取的',
+              f"{o2.get('cached')} 平台被问 {len(mock.calls)} 次")
+        time.sleep(2.2)
+        c, o3 = pj('POST', PO + k, form(gids=G1))
+        check(c == 200 and o3['cached'] == 0.0 and len(mock.calls) == 2, '代理: 过了缓存时间再问: 重新问平台', f"{o3.get('cached')} {len(mock.calls)}")
+        time.sleep(2.2)               # 等缓存过期, 下面的请求才会真的去问平台
+        mock.token = ('o1', 'a9')
+        mock.calls.clear()
+        c, o = pj('POST', PO + k, form(gids=G1))
+        check(c == 200 and o['platform']['code'] == '02' and o.get('cached') is None, '代理: 概况--平台说令牌不能用(令牌没换): 原样转回, 不缓存', str(o))
+        c, o = pj('POST', PO + k, form(gids=G1))
+        check(len(mock.calls) == 2, '代理: 概况--上一次的回答没有被缓存, 这一次又问了平台', str(len(mock.calls)))
+        mock.token = ('o1', 'a3')
+        mock.calls.clear()
+        mock.delay = 0.6
+        results = []
 
-            # ---- 代理接口: 计数、日志、限速(新的实例, 计数从头开始) ----
-            base = restart2('代理: 换一个新实例(查计数和日志)', {'EV_PLATFORM_CONF': conf})
-            k = '?key=' + KEY
-            PC, PO, PS = base + '/platform/chargingBike.do', base + '/platform/getNearDevice.do', base + '/platform/stats'
-            http('POST', base + '/update?key=' + KEY, json.dumps({'openId': 'o1', 'authorization': 'a3'}).encode())
-            http('GET', base + '/ping')
+        def one():
+            results.append(pj('POST', PO + k, form(gids=G1))[0])
+
+        ts = [threading.Thread(target=one) for _ in range(5)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        mock.delay = 0.0
+        check(results == [200] * 5 and len(mock.calls) == 1, '代理: 5 个请求同时问概况, 平台只被问了一次, 5 个都拿到回答', str(results))
+
+        # ---- 代理接口: 服务器自己的问题 ----
+        os.remove(state_file)          # 新实例启动时会从状态文件读回令牌; 这次要的是"还没有令牌", 先删掉它
+        base = restart2('代理: 换一个新实例(令牌服务里还没有令牌)', {'EV_PLATFORM_CONF': conf})
+        PCk = base + '/platform/chargingBike.do' + k
+        errors += 1
+        c, o = pj('POST', PCk, form(operatorId='100664', GID=G1))
+        check(c == 503 and '还没有令牌' in o.get('msg', ''), '代理: 令牌服务里还没有令牌: 503, 说明原因', f'{c} {o}')
+        http('POST', base + '/update?key=' + KEY, json.dumps({'openId': 'o1', 'authorization': 'a3'}).encode())
+        base = restart2('代理: 换一个新实例(平台的接口地址读不到)', {'EV_PLATFORM_CONF': tmp + '/no-such-platform.json'})
+        errors += 1
+        c, o = pj('POST', base + '/platform/chargingBike.do' + k, form(operatorId='100664', GID=G1))
+        check(c == 503 and '平台的接口地址' in o.get('msg', ''), '代理: 服务器读不到平台的接口地址(配置文件不在): 503, 说明原因', f'{c} {o.get("msg")}')
+
+        # ---- 代理接口: 计数、日志、限速(新的实例, 计数从头开始) ----
+        base = restart2('代理: 换一个新实例(查计数和日志)', {'EV_PLATFORM_CONF': conf})
+        k = '?key=' + KEY
+        PC, PO, PS = base + '/platform/chargingBike.do', base + '/platform/getNearDevice.do', base + '/platform/stats'
+        http('POST', base + '/update?key=' + KEY, json.dumps({'openId': 'o1', 'authorization': 'a3'}).encode())
+        http('GET', base + '/ping')
+        mock.calls.clear()
+        for _ in range(3):
+            pj('POST', PC + k, form(operatorId='100664', GID=G1))
+        pj('POST', PO + k, form(gids=G1))
+        pj('POST', PO + k, form(gids=G2))          # 在缓存时间内, 不问平台
+        mock.fail = 2
+        c, o = pj('POST', PC + k, form(operatorId='100664', GID=G1))
+        check(c == 502, '代理: (给计数测试用)平台两次都断开连接, 502', str(c))
+        c, o = pj('GET', PS + k)
+        st = o.get('stats', {})
+        check(c == 200 and st.get('chargingBike.do') == 4 and st.get('getNearDevice.do') == 2
+              and st.get('platform_calls') == len(mock.calls) == 3 + 1 + 2 and st.get('errors') == 1,
+              '代理: /platform/stats 的计数: 每个接口的次数、向平台问的次数(等于模拟平台收到的次数)、没问成的次数', str(st))
+        c, o = pj('GET', PS)
+        check(c == 403, '代理: /platform/stats 没带密钥回 403', str(c))
+        # 密钥的位置: 不在第一个参数位置(部署脚本的验证段这样发过, 2026-12-02 之前会原样进日志)、在第一个位置但后面还有参数
+        http('GET', base + '/devices?gids=' + G1 + '&key=' + KEY)
+        http('GET', base + '/fixes?key=' + KEY + '&x=1')
+        svc.stop()                                   # 让日志写盘
+        log = open(log_file, 'rb').read().decode('utf-8', 'replace')
+        check('/platform/' not in log, '代理: 日志里没有代理接口的请求(不记来源地址和时间)', log[-300:] if '/platform/' in log else '')
+        check('GET /token' in log and 'GET /ping' in log, '其他接口照旧逐条记日志', '')
+        check(KEY not in log and '/devices?gids=' + G1 + '&key=***' in log and '/fixes?key=***' in log,
+              '日志: 密钥不在第一个参数位置时也打码(路径和别的参数照旧记); 整个过程记下的日志里没有密钥',
+              '' if KEY not in log else '日志里有密钥: ' + str([l[:80] for l in log.splitlines() if KEY in l][:2]))
+        check(re.search(r'GET /token\?key=\*\*\* HTTP/1\.1" \d{3} -', log) is not None
+              and '/devices?gids=' + G1 + '&key=*** HTTP/1.1" ' in log,
+              '日志: 打码之后这一行的其余部分照旧记(HTTP 版本、状态码); 密钥在第一个参数位置时也不再截断', log[-200:] if 'GET /token?key=*** HTTP' not in log else '')
+        check('Request timed out' not in log, '空闲的保持连接被关掉时不记日志', '')
+        svc = Service(run2, SDIR, env={'EV_PLATFORM_CONF': conf}, log=log_file)
+        check(svc.up, '代理: 再换一个新实例(查限速)', svc.why_down())
+        base = svc.base          # 新的实例: 到现在为止只收到过启动检查的那 1 个 /ping
+        codes = [pj('POST', base + '/platform/chargingBike.do' + k, form(operatorId='x', GID=G1))[0] for _ in range(60)]
+        with open(svc.err_file, 'rb') as f:
+            err_tail = f.read().decode('utf-8', 'replace')[-400:]
+        check(codes == [400] * 59 + [429], '代理: 限速同样按每个地址每分钟 60 个请求计',
+              str([i for i, x in enumerate(codes) if x != 400][:5]) + ' ' + str(codes[-3:]) + ('' if 0 not in codes else ' 服务错误输出末尾: ' + err_tail))
+        # ============ 全校充电桩的名单 GET /piles(名单在服务器上维护; 规则文件 piles_rules.py 和自检在同一个目录) ============
+        run3 = run                                 # 同样的源码放进 EMPTY: 那里没有 piles_rules.py, 这个实例找不到规则文件
+        check(not os.path.exists(EMPTY + '/piles_rules.py'), '全校名单: 能做出一个找不到规则文件的实例', '')
+        P1 = [{'gid': 'FFFF000102116557', 'name': '北京理工大学5号教学楼1号机', 'lat': 39.957565, 'lng': 116.32295, 'address': '甲'},
+              {'gid': 'FFFF000102075629', 'name': '理工大学光电院教学楼北侧', 'lat': 39.96, 'lng': 116.316, 'address': ''}]
+        P3 = dict(P1[0], gid='FFFF000102042270', name='理工大学京工风味食堂西侧', lat=39.96, lng=116.316, address='')
+        raw1 = json.dumps(P1, ensure_ascii=False, indent=1).encode()
+        open(EMPTY + '/school_piles.json', 'wb').write(raw1)      # 那个目录里名单文件是好的, 缺的只有规则文件 piles_rules.py
+        sha = lambda raw: hashlib.sha256(raw).hexdigest()
+
+        PLP = '/piles'          # pget 要的是路径, 不能带 http://主机(带了的话请求行里是整个地址, 服务不认, 回 404)
+
+        def pget(conn, path, headers=None):
+            """在一条连接上发一个 GET 并读完正文。返回 (状态码, 正文字节, 应答头里的 ETag)"""
+            conn.request('GET', path, headers=headers or {})
+            r = conn.getresponse()
+            b = r.read()
+            return r.status, b, r.getheader('ETag')
+
+        base = restart2('全校名单: 换一个新实例', {'EV_PLATFORM_CONF': conf})
+        PL = base + '/piles'
+        if os.path.exists(piles_file):
+            os.remove(piles_file)
+        c, b = http('GET', PL); check(c == 403, '全校名单: 没带密钥 403', str(c))
+        c, b = http('GET', PL + '?key=wrong'); check(c == 403, '全校名单: 错密钥 403', str(c))
+        c, b = http('GET', PL + k); o = json.loads(b)
+        check(c == 503 and o.get('ok') is False and 'school_piles.json' in o.get('msg', ''),
+              '全校名单: 名单文件还不存在时 503, 写明是哪个文件读不出来', f'{c} {str(o)[:100]}')
+        open(piles_file, 'wb').write(raw1)
+        c, b = http('GET', PL + k); o = json.loads(b)
+        check(c == 200 and o.get('ok') is True and o['count'] == 2 and o['piles'] == P1 and o['version'] == sha(raw1),
+              '全校名单: 文件放进去之后(没有重启)下一个请求就是 200: 名单、数量、版本(文件内容的 SHA-256)都对', f'{c} {str(o)[:120]}')
+        conn = httpclient.HTTPConnection('127.0.0.1', svc.port, timeout=10)
+        c1, b1, etag = pget(conn, PLP + k)
+        c2, b2, _ = pget(conn, PLP + k, {'If-None-Match': etag})
+        c3, b3, _ = pget(conn, PLP + k, {'If-None-Match': '"0000"'})
+        c4, b4, _ = pget(conn, '/ping')
+        conn.close()
+        check(c1 == 200 and etag == '"%s"' % sha(raw1), '全校名单: 200 的应答头 ETag 是加了引号的版本', f'{c1} {etag}')
+        check(c2 == 304 and b2 == b'', '全校名单: 带一样的 If-None-Match 回 304, 没有正文', f'{c2} {len(b2)} 字节')
+        check(c3 == 200 and json.loads(b3)['count'] == 2, '全校名单: 带的版本不对(名单变过了)回完整的名单', f'{c3} {len(b3)} 字节')
+        check(c4 == 200, '全校名单: 304 之后这条连接还能接着用(保持连接没有被 304 破坏)', str(c4))
+        BAD = [
+            (b'not json', '不是合法的 JSON'),
+            (b'\xff\xfe[]', '不是 UTF-8'),
+            (b'[]', '至少'),
+            (b'{"a": 1}', '数组'),
+            (json.dumps([dict(P1[0], gid='FFFF00010211655g')], ensure_ascii=False).encode(), '16 位'),
+            (json.dumps([P1[0], dict(P1[1], gid=P1[0]['gid'])], ensure_ascii=False).encode(), '重复'),
+            (json.dumps([dict(P1[0], name='')], ensure_ascii=False).encode(), '名称'),
+            (json.dumps([dict(P1[0], name=' 前后有空格 ')], ensure_ascii=False).encode(), '名称'),
+            # 京工风味食堂西侧在平台上登记的坐标(学校以北约 10 公里): 不能原样放进名单
+            (json.dumps([dict(P1[0], gid=P3['gid'], name=P3['name'], lat=40.03701, lng=116.35211)], ensure_ascii=False).encode(), '校园范围'),
+            (json.dumps([dict(P1[0], lng='116.32')], ensure_ascii=False).encode(), '不是数字'),
+            (json.dumps([dict(P1[0], extra=1)], ensure_ascii=False).encode(), '字段'),
+            (json.dumps([P1[1], P1[0]], ensure_ascii=False).encode(), '排序'),
+            (json.dumps([dict(P1[0], address='x' * 201)], ensure_ascii=False).encode(), '地址'),
+            (json.dumps([P1[0]] * 301, ensure_ascii=False).encode(), '上限'),
+        ]
+        for n, (raw, word) in enumerate(BAD):
+            open(piles_file, 'wb').write(raw)
+            os.utime(piles_file, None)
+            c, b = http('GET', PL + k); o = json.loads(b)
+            check(c == 503 and o.get('ok') is False and word in o.get('msg', ''),
+                  '全校名单: 不合格的名单(%d) -> 503, 原因里写明"%s"' % (n + 1, word), f'{c} {o.get("msg", "")[:90]}')
+        open(piles_file, 'wb').write(raw1)
+        t = time.time()
+        os.utime(piles_file, (t, t + 5))                      # 内容没变, 修改时间变了: 版本只看内容
+        conn = httpclient.HTTPConnection('127.0.0.1', svc.port, timeout=10)
+        c1, b1, etag = pget(conn, PLP + k)
+        c2, b2, _ = pget(conn, PLP + k, {'If-None-Match': '"%s"' % sha(raw1)})
+        conn.close()
+        check(c1 == 200 and etag == '"%s"' % sha(raw1) and c2 == 304, '全校名单: 文件重写了一遍但内容没变: 版本不变, 照样 304', f'{c1} {c2}')
+        raw2 = json.dumps([P1[0], P3, P1[1]], ensure_ascii=False, indent=1).encode()      # 按名称排好序的三台
+        open(piles_file, 'wb').write(raw2)
+        conn = httpclient.HTTPConnection('127.0.0.1', svc.port, timeout=10)
+        c1, b1, etag2 = pget(conn, PLP + k)
+        c2, b2, _ = pget(conn, PLP + k, {'If-None-Match': etag})          # 还拿着上一版的版本: 应回完整的新名单
+        conn.close()
+        o = json.loads(b1) if c1 == 200 else {}
+        check(c1 == 200 and o.get('count') == 3 and o.get('piles') == [P1[0], P3, P1[1]] and o.get('version') == sha(raw2)
+              and c2 == 200 and json.loads(b2).get('count') == 3,
+              '全校名单: 发布了新名单(替换文件, 没有重启): 下一个请求就是新的; 带旧版本来的也拿到新的', f'{c1} {o.get("count")} {c2}')
+        log_file3 = tmp + '/service_piles.log'
+        svc.stop()
+        svc = Service(run2, SDIR, env={'EV_PLATFORM_CONF': conf}, log=log_file3)
+        check(svc.up, '全校名单: 再换一个新实例(查日志)', svc.why_down())
+        http('GET', svc.base + '/piles' + k)
+        http('GET', svc.base + '/ping')
+        http('GET', svc.base + '/piles' + k)
+        with open(log_file3, 'rb') as f:
+            log = f.read().decode('utf-8', 'replace')
+        # /ping 有两行: 启动时探测的那一次和上面这一次
+        check('/piles' not in log and log.count('GET /ping') == 2, '全校名单: 日志里没有 /piles 的请求(不逐条记日志), 其他接口照旧', log[-200:])
+        svc.stop()
+        svc = Service(run3, EMPTY, env={'EV_PLATFORM_CONF': conf})
+        check(svc.up, '全校名单: 规则文件找不到的实例也能启动(只在有人问名单时才去读规则)', svc.why_down())
+        c, b = http('GET', svc.base + '/piles' + k); o = json.loads(b)
+        check(c == 503 and 'piles_rules' in o.get('msg', ''), '全校名单: 规则文件(piles_rules.py)找不到时 503, 写明原因',
+              f'{c} {o.get("msg", "")[:100]}')
+        c, b = http('GET', svc.base + '/ping'); check(c == 200, '全校名单: 规则文件找不到不影响别的接口(/ping 照常)', str(c))
+
+            # ============ 概况补查、扫码接口接受插口码(2026-12-02, 契约文档第二十八节) ============
+        GA, GB, GC = 'FFFF000102075629', 'FFFF000102042270', 'FFFF000102116557'     # 名单 raw2 里的三台: 模拟平台的附近回答里都没有它们
+        base = restart2('补查: 换一个新实例(名单三台, 都不在附近设备的回答里)', {'EV_PLATFORM_CONF': conf})
+        k = '?key=' + KEY
+        PC, PQ, PO, PS = (base + p for p in ('/platform/chargingBike.do', '/platform/getChargingBikeByQrCode.do',
+                                             '/platform/getNearDevice.do', '/platform/stats'))
+        http('POST', base + '/update?key=' + KEY, json.dumps({'openId': 'o1', 'authorization': 'a3'}).encode())
+        mock.token = ('o1', 'a3')
+        STATUS_BY_GID.clear()
+        STATUS_BY_GID[GA] = {"code": "00", "msg": "查询成功", "data": {"deviceName": "甲", "channelMap": {
+            "1": {"channelStatus": "I", "userId": 6098554}, "2": {"channelStatus": "C", "userId": 5453426},
+            "3": {"channelStatus": "I"}, "4": {"channelStatus": "O"}, "5": {"channelStatus": "D"}}}}
+        STATUS_BY_GID[GB] = {"code": "400", "msg": "设备处于离线状态!"}
+        STATUS_BY_GID[GC] = {"code": "400", "msg": "请到归属运营商下消费!"}
+
+        def overview(url, gids):
+            """问一次概况。返回 (状态码, 回答, 设备列表, 平台收到的请求)"""
             mock.calls.clear()
-            for _ in range(3):
-                pj('POST', PC + k, form(operatorId='100664', GID=G1))
-            pj('POST', PO + k, form(gids=G1))
-            pj('POST', PO + k, form(gids=G2))          # 在缓存时间内, 不问平台
-            mock.fail = 2
-            c, o = pj('POST', PC + k, form(operatorId='100664', GID=G1))
-            check(c == 502, '代理: (给计数测试用)平台两次都断开连接, 502', str(c))
-            c, o = pj('GET', PS + k)
-            st = o.get('stats', {})
-            check(c == 200 and st.get('chargingBike.do') == 4 and st.get('getNearDevice.do') == 2
-                  and st.get('platform_calls') == len(mock.calls) == 3 + 1 + 2 and st.get('errors') == 1,
-                  '代理: /platform/stats 的计数: 每个接口的次数、向平台问的次数(等于模拟平台收到的次数)、没问成的次数', str(st))
-            c, o = pj('GET', PS)
-            check(c == 403, '代理: /platform/stats 没带密钥回 403', str(c))
-            # 密钥的位置: 不在第一个参数位置(部署脚本的验证段这样发过, 2026-12-02 之前会原样进日志)、在第一个位置但后面还有参数
-            http('GET', base + '/devices?gids=' + G1 + '&key=' + KEY)
-            http('GET', base + '/fixes?key=' + KEY + '&x=1')
-            svc.stop()                                   # 让日志写盘
-            log = open(log_file, 'rb').read().decode('utf-8', 'replace')
-            check('/platform/' not in log, '代理: 日志里没有代理接口的请求(不记来源地址和时间)', log[-300:] if '/platform/' in log else '')
-            check('GET /token' in log and 'GET /ping' in log, '其他接口照旧逐条记日志', '')
-            check(KEY not in log and '/devices?gids=' + G1 + '&key=***' in log and '/fixes?key=***' in log,
-                  '日志: 密钥不在第一个参数位置时也打码(路径和别的参数照旧记); 整个过程记下的日志里没有密钥',
-                  '' if KEY not in log else '日志里有密钥: ' + str([l[:80] for l in log.splitlines() if KEY in l][:2]))
-            check('Request timed out' not in log, '空闲的保持连接被关掉时不记日志', '')
-            svc = Service(run2, tmp, env={'EV_PLATFORM_CONF': conf}, log=log_file)
-            check(svc.up, '代理: 再换一个新实例(查限速)', svc.why_down())
-            base = svc.base          # 新的实例: 到现在为止只收到过启动检查的那 1 个 /ping
-            codes = [pj('POST', base + '/platform/chargingBike.do' + k, form(operatorId='x', GID=G1))[0] for _ in range(60)]
-            with open(svc.err_file, 'rb') as f:
-                err_tail = f.read().decode('utf-8', 'replace')[-400:]
-            check(codes == [400] * 59 + [429], '代理: 限速同样按每个地址每分钟 60 个请求计',
-                  str([i for i, x in enumerate(codes) if x != 400][:5]) + ' ' + str(codes[-3:]) + ('' if 0 not in codes else ' 服务错误输出末尾: ' + err_tail))
-            # ============ 全校充电桩的名单 GET /piles(名单在服务器上维护; 规则文件 piles_rules.py 和自检在同一个目录) ============
-            empty_dir = tmp + '/no_rules'
-            os.makedirs(empty_dir, exist_ok=True)
-            run3 = run.replace('"/opt/mitm"', '"%s"' % empty_dir)          # 这个实例找不到 piles_rules.py
-            check(run3 != run, '全校名单: 能做出一个找不到规则文件的实例', '')
-            P1 = [{'gid': 'FFFF000102116557', 'name': '北京理工大学5号教学楼1号机', 'lat': 39.957565, 'lng': 116.32295, 'address': '甲'},
-                  {'gid': 'FFFF000102075629', 'name': '理工大学光电院教学楼北侧', 'lat': 39.96, 'lng': 116.316, 'address': ''}]
-            P3 = dict(P1[0], gid='FFFF000102042270', name='理工大学京工风味食堂西侧', lat=39.96, lng=116.316, address='')
-            raw1 = json.dumps(P1, ensure_ascii=False, indent=1).encode()
-            sha = lambda raw: hashlib.sha256(raw).hexdigest()
+            c, o = pj('POST', url, form(gids=gids))
+            p = o.get('platform') if isinstance(o.get('platform'), dict) else {}
+            return c, o, p.get('data', {}).get('deviceList', []), list(mock.calls)
 
-            PLP = '/piles'          # pget 要的是路径, 不能带 http://主机(带了的话请求行里是整个地址, 服务不认, 回 404)
-
-            def pget(conn, path, headers=None):
-                """在一条连接上发一个 GET 并读完正文。返回 (状态码, 正文字节, 应答头里的 ETag)"""
-                conn.request('GET', path, headers=headers or {})
-                r = conn.getresponse()
-                b = r.read()
-                return r.status, b, r.getheader('ETag')
-
-            base = restart2('全校名单: 换一个新实例', {'EV_PLATFORM_CONF': conf})
-            PL = base + '/piles'
-            if os.path.exists(piles_file):
-                os.remove(piles_file)
-            c, b = http('GET', PL); check(c == 403, '全校名单: 没带密钥 403', str(c))
-            c, b = http('GET', PL + '?key=wrong'); check(c == 403, '全校名单: 错密钥 403', str(c))
-            c, b = http('GET', PL + k); o = json.loads(b)
-            check(c == 503 and o.get('ok') is False and 'school_piles.json' in o.get('msg', ''),
-                  '全校名单: 名单文件还不存在时 503, 写明是哪个文件读不出来', f'{c} {str(o)[:100]}')
-            open(piles_file, 'wb').write(raw1)
-            c, b = http('GET', PL + k); o = json.loads(b)
-            check(c == 200 and o.get('ok') is True and o['count'] == 2 and o['piles'] == P1 and o['version'] == sha(raw1),
-                  '全校名单: 文件放进去之后(没有重启)下一个请求就是 200: 名单、数量、版本(文件内容的 SHA-256)都对', f'{c} {str(o)[:120]}')
-            conn = httpclient.HTTPConnection('127.0.0.1', svc.port, timeout=10)
-            c1, b1, etag = pget(conn, PLP + k)
-            c2, b2, _ = pget(conn, PLP + k, {'If-None-Match': etag})
-            c3, b3, _ = pget(conn, PLP + k, {'If-None-Match': '"0000"'})
-            c4, b4, _ = pget(conn, '/ping')
-            conn.close()
-            check(c1 == 200 and etag == '"%s"' % sha(raw1), '全校名单: 200 的应答头 ETag 是加了引号的版本', f'{c1} {etag}')
-            check(c2 == 304 and b2 == b'', '全校名单: 带一样的 If-None-Match 回 304, 没有正文', f'{c2} {len(b2)} 字节')
-            check(c3 == 200 and json.loads(b3)['count'] == 2, '全校名单: 带的版本不对(名单变过了)回完整的名单', f'{c3} {len(b3)} 字节')
-            check(c4 == 200, '全校名单: 304 之后这条连接还能接着用(保持连接没有被 304 破坏)', str(c4))
-            BAD = [
-                (b'not json', '不是合法的 JSON'),
-                (b'\xff\xfe[]', '不是 UTF-8'),
-                (b'[]', '至少'),
-                (b'{"a": 1}', '数组'),
-                (json.dumps([dict(P1[0], gid='FFFF00010211655g')], ensure_ascii=False).encode(), '16 位'),
-                (json.dumps([P1[0], dict(P1[1], gid=P1[0]['gid'])], ensure_ascii=False).encode(), '重复'),
-                (json.dumps([dict(P1[0], name='')], ensure_ascii=False).encode(), '名称'),
-                (json.dumps([dict(P1[0], name=' 前后有空格 ')], ensure_ascii=False).encode(), '名称'),
-                # 京工风味食堂西侧在平台上登记的坐标(学校以北约 10 公里): 不能原样放进名单
-                (json.dumps([dict(P1[0], gid=P3['gid'], name=P3['name'], lat=40.03701, lng=116.35211)], ensure_ascii=False).encode(), '校园范围'),
-                (json.dumps([dict(P1[0], lng='116.32')], ensure_ascii=False).encode(), '不是数字'),
-                (json.dumps([dict(P1[0], extra=1)], ensure_ascii=False).encode(), '字段'),
-                (json.dumps([P1[1], P1[0]], ensure_ascii=False).encode(), '排序'),
-                (json.dumps([dict(P1[0], address='x' * 201)], ensure_ascii=False).encode(), '地址'),
-                (json.dumps([P1[0]] * 301, ensure_ascii=False).encode(), '上限'),
-            ]
-            for n, (raw, word) in enumerate(BAD):
-                open(piles_file, 'wb').write(raw)
-                os.utime(piles_file, None)
-                c, b = http('GET', PL + k); o = json.loads(b)
-                check(c == 503 and o.get('ok') is False and word in o.get('msg', ''),
-                      '全校名单: 不合格的名单(%d) -> 503, 原因里写明"%s"' % (n + 1, word), f'{c} {o.get("msg", "")[:90]}')
-            open(piles_file, 'wb').write(raw1)
-            t = time.time()
-            os.utime(piles_file, (t, t + 5))                      # 内容没变, 修改时间变了: 版本只看内容
-            conn = httpclient.HTTPConnection('127.0.0.1', svc.port, timeout=10)
-            c1, b1, etag = pget(conn, PLP + k)
-            c2, b2, _ = pget(conn, PLP + k, {'If-None-Match': '"%s"' % sha(raw1)})
-            conn.close()
-            check(c1 == 200 and etag == '"%s"' % sha(raw1) and c2 == 304, '全校名单: 文件重写了一遍但内容没变: 版本不变, 照样 304', f'{c1} {c2}')
-            raw2 = json.dumps([P1[0], P3, P1[1]], ensure_ascii=False, indent=1).encode()      # 按名称排好序的三台
-            open(piles_file, 'wb').write(raw2)
-            conn = httpclient.HTTPConnection('127.0.0.1', svc.port, timeout=10)
-            c1, b1, etag2 = pget(conn, PLP + k)
-            c2, b2, _ = pget(conn, PLP + k, {'If-None-Match': etag})          # 还拿着上一版的版本: 应回完整的新名单
-            conn.close()
-            o = json.loads(b1) if c1 == 200 else {}
-            check(c1 == 200 and o.get('count') == 3 and o.get('piles') == [P1[0], P3, P1[1]] and o.get('version') == sha(raw2)
-                  and c2 == 200 and json.loads(b2).get('count') == 3,
-                  '全校名单: 发布了新名单(替换文件, 没有重启): 下一个请求就是新的; 带旧版本来的也拿到新的', f'{c1} {o.get("count")} {c2}')
-            log_file3 = tmp + '/service_piles.log'
-            svc.stop()
-            svc = Service(run2, tmp, env={'EV_PLATFORM_CONF': conf}, log=log_file3)
-            check(svc.up, '全校名单: 再换一个新实例(查日志)', svc.why_down())
-            http('GET', svc.base + '/piles' + k)
-            http('GET', svc.base + '/ping')
-            http('GET', svc.base + '/piles' + k)
-            with open(log_file3, 'rb') as f:
-                log = f.read().decode('utf-8', 'replace')
-            # /ping 有两行: 启动时探测的那一次和上面这一次
-            check('/piles' not in log and log.count('GET /ping') == 2, '全校名单: 日志里没有 /piles 的请求(不逐条记日志), 其他接口照旧', log[-200:])
-            svc.stop()
-            svc = Service(run3, tmp, env={'EV_PLATFORM_CONF': conf})
-            check(svc.up, '全校名单: 规则文件找不到的实例也能启动(只在有人问名单时才去读规则)', svc.why_down())
-            c, b = http('GET', svc.base + '/piles' + k); o = json.loads(b)
-            check(c == 503 and 'piles_rules' in o.get('msg', ''), '全校名单: 规则文件(piles_rules.py)找不到时 503, 写明原因',
-                  f'{c} {o.get("msg", "")[:100]}')
-            c, b = http('GET', svc.base + '/ping'); check(c == 200, '全校名单: 规则文件找不到不影响别的接口(/ping 照常)', str(c))
-
-            # ============ 概况补查、扫码接口接受插口码(patch_token_store_byid.py) ============
-            GA, GB, GC = 'FFFF000102075629', 'FFFF000102042270', 'FFFF000102116557'     # 名单 raw2 里的三台: 模拟平台的附近回答里都没有它们
-            base = restart2('补查: 换一个新实例(名单三台, 都不在附近设备的回答里)', {'EV_PLATFORM_CONF': conf})
-            k = '?key=' + KEY
-            PC, PQ, PO, PS = (base + p for p in ('/platform/chargingBike.do', '/platform/getChargingBikeByQrCode.do',
-                                                 '/platform/getNearDevice.do', '/platform/stats'))
-            http('POST', base + '/update?key=' + KEY, json.dumps({'openId': 'o1', 'authorization': 'a3'}).encode())
-            mock.token = ('o1', 'a3')
-            STATUS_BY_GID.clear()
-            STATUS_BY_GID[GA] = {"code": "00", "msg": "查询成功", "data": {"deviceName": "甲", "channelMap": {
-                "1": {"channelStatus": "I", "userId": 6098554}, "2": {"channelStatus": "C", "userId": 5453426},
-                "3": {"channelStatus": "I"}, "4": {"channelStatus": "O"}, "5": {"channelStatus": "D"}}}}
-            STATUS_BY_GID[GB] = {"code": "400", "msg": "设备处于离线状态!"}
-            STATUS_BY_GID[GC] = {"code": "400", "msg": "请到归属运营商下消费!"}
-
-            def overview(url, gids):
-                """问一次概况。返回 (状态码, 回答, 设备列表, 平台收到的请求)"""
-                mock.calls.clear()
-                c, o = pj('POST', url, form(gids=gids))
-                p = o.get('platform') if isinstance(o.get('platform'), dict) else {}
-                return c, o, p.get('data', {}).get('deviceList', []), list(mock.calls)
-
-            c, o, got, calls = overview(PO + k, ','.join([GA, GB, GC, G1, G_BAD]))
-            ent = {e.get('GID'): e for e in got}
-            check(c == 200 and o.get('cached') == 0.0 and sorted(ent) == sorted([G1, GA, GB]),
-                  '补查: 概况 = 附近回答里的设备 + 补查到的设备; 平台回别的错误的(GC)、不在名单上的(G_BAD)不并进去', f'{c} {sorted(ent)}')
-            check(ent.get(GA) == {'GID': GA, 'deviceName': '甲', 'allChannel': 5, 'freeChannel': 2, 'deviceStatus': '在线', 'byId': True},
-                  '补查: 在线的设备换算成空闲数(只数状态 I 的插口)、总数、在线, 带 byId=true', str(ent.get(GA)))
-            check(ent.get(GB) == {'GID': GB, 'deviceStatus': '离线', 'byId': True}, '补查: 平台说"设备处于离线状态": 记为离线, 没有插口数', str(ent.get(GB)))
-            check('byId' not in ent[G1] and 'userId' not in json.dumps(o), '补查: 附近回答里的设备不带 byId; 应答里没有平台回答里的用户编号', '')
-            one = [x for x in calls if x[0] == 'chargingBike.do']
-            check(len(calls) == 4 and sum(1 for x in calls if x[0] == 'getNearDevice.do') == 1 and sorted(x[1]['GID'] for x in one) == sorted([GA, GB, GC])
-                  and all(x[1].get('operatorId') == '100664' and x[1].get('openId') == 'o1' and str(x[1].get('timestamp', '')).isdigit()
-                          and set(x[1]) == {'openId', 'operatorId', 'GID', 'timestamp'} and x[2] == 'a3' for x in one),
-                  '补查: 平台收到 1 次附近查询 + 名单里缺的 3 台各 1 次单桩状态(运营商 100664, 服务器自己的 openId、令牌、timestamp)',
-                  str([(x[0], x[1].get('GID')) for x in calls]))
-            c, o, got, calls = overview(PO + k, GB)
-            check(c == 200 and [e['GID'] for e in got] == [GB] and 0 <= o.get('cached', -1) <= 2 and calls == [],
-                  '补查: 缓存时间内再问: 不问平台, 只返回这次要的设备(补查的结果也共用)', f"{o.get('cached')} 平台被问 {len(calls)} 次")
-            c, o, got, calls = overview(PO + k, G1)
-            check(c == 200 and [e['GID'] for e in got] == [G1] and calls == [], '补查: 只要附近回答里有的设备时, 补查到的不并进来', str([e['GID'] for e in got]))
-            time.sleep(2.2)
-            STATUS_BY_GID[GC] = {"code": "00", "msg": "查询成功", "data": {"deviceName": "乙", "channelMap": {}}}       # 成功, 但没有插口数据
-            STATUS_BY_GID[GB] = {"code": "00", "msg": "查询成功", "data": {"deviceName": "丙", "channelMap": {"1": {"channelStatus": "C"}}}}
-            c, o, got, calls = overview(PO + k, ','.join([GA, GB, GC]))
-            ent = {e.get('GID'): e for e in got}
-            check(c == 200 and o.get('cached') == 0.0 and sorted(ent) == sorted([GA, GB])
-                  and (ent[GB]['freeChannel'], ent[GB]['allChannel'], ent[GB]['deviceStatus'], ent[GB]['deviceName']) == (0, 1, '在线', '丙'),
-                  '补查: 过了缓存时间再问: 重新问附近和单桩状态, 按这次的回答来; 成功但没有插口数据的(GC)不并进去', str(sorted(ent)))
-            time.sleep(2.2)
-            mock.fault_api, mock.fail = 'chargingBike.do', 6            # 3 台各两次都不回应(立刻重试的那一次也不回应); 附近查询不受影响
-            c, o, got, calls = overview(PO + k, ','.join([GA, GB, GC, G1]))
-            mock.fault_api = None
-            n_one = sum(1 for x in calls if x[0] == 'chargingBike.do')
-            check(c == 200 and o.get('cached') == 0.0 and [e['GID'] for e in got] == [G1] and mock.fail == 0 and n_one == 6,
-                  '补查: 单桩状态两次都没问成: 概况照常 200, 附近的设备照常返回, 补查的 3 台这一次不并进去(不拿旧的顶替)',
-                  f'{c} {[e.get("GID") for e in got]} 单桩状态被问 {n_one} 次')
-            c, o = pj('GET', PS + k)
-            st = o.get('stats', {})
-            check(c == 200 and st.get('byid_calls') == 9 and st.get('byid_failed') == 5 and st.get('getNearDevice.do') == 5
-                  and st.get('platform_calls') == 15 and st.get('errors', 0) == 0,      # 没有 502/503 时 errors 这个键根本不会出现
-                  '补查: 计数: 补查问平台 9 次(3 轮 x 3 台), 没并进去 5 次(别的错误 1、没有插口数据 1、没问成 3), 向平台一共 15 次(附近 3 次 + 补查 9 次 + 没问成后立刻重试 3 次), 概况被问 5 次, 没有 502/503', str(st))
-            # 上限: 换一个 BYID_MAX = 2 的实例(名单三台, 只补查名单顺序的前两台)
-            check(run2.count('BYID_MAX = 20') == 1, '补查: 上限 BYID_MAX 在文件里恰好出现一次', '')
-            svc.stop()
-            svc = Service(run2.replace('BYID_MAX = 20', 'BYID_MAX = 2'), tmp, env={'EV_PLATFORM_CONF': conf})
-            check(svc.up, '补查: 换一个上限是 2 台的实例', svc.why_down())
-            base = svc.base
-            http('POST', base + '/update?key=' + KEY, json.dumps({'openId': 'o1', 'authorization': 'a3'}).encode())
-            PO2 = base + '/platform/getNearDevice.do' + k
-            c, o, got, calls = overview(PO2, ','.join([GA, GB, GC]))
-            one = sorted(x[1]['GID'] for x in calls if x[0] == 'chargingBike.do')
-            check(c == 200 and one == sorted([GC, GB]) and [e['GID'] for e in got] == [GB],
-                  '补查: 一次最多补查上限台(名单顺序的前两台): 第三台这次没有问、也不在回答里', f'{one} {[e["GID"] for e in got]}')
-            open(piles_file, 'wb').write(b'not json')
-            time.sleep(2.2)
-            c, o, got, calls = overview(PO2, ','.join([GA, GB, GC]))
-            check(c == 200 and got == [] and [x[0] for x in calls] == ['getNearDevice.do'],
-                  '补查: 名单读不出来时不补查, 附近的设备照常返回(这里没有要的设备, 所以是空的)', f'{c} {[x[0] for x in calls]}')
-            raw4 = json.dumps([P1[0], P3, {'gid': G1, 'name': '附近回答里有的那台', 'lat': 39.957, 'lng': 116.319, 'address': ''}],
-                              ensure_ascii=False, indent=1).encode()
-            open(piles_file, 'wb').write(raw4)                         # 名单里放上附近回答里有的一台(G1), 按名称排在最后
-            time.sleep(2.2)
-            c, o, got, calls = overview(PO2, ','.join([GA, GB, GC, G1]))
-            one = sorted(x[1]['GID'] for x in calls if x[0] == 'chargingBike.do')
-            check(c == 200 and one == sorted([GB, GC]) and G1 not in one and sorted(e['GID'] for e in got) == [GB, G1] and sum(1 for e in got if e['GID'] == G1) == 1
-                  and 'byId' not in next(e for e in got if e['GID'] == G1),
-                  '补查: 名单上、附近回答里也有的设备(G1)不再按编号查, 回答里只有附近的那一条', f'{one} {[e["GID"] for e in got]}')
-            open(piles_file, 'wb').write(raw2)
-            # ---- 扫码接口接受插口码 ----
-            PQ = base + '/platform/getChargingBikeByQrCode.do'      # 现在用的是上限是 2 台的那个实例
-            c, o = pj('POST', PQ + k, form(qrCodeType='channel', qrCode=QR_C))
-            check(c == 200 and o['platform'] == {'code': '00', 'msg': '查询成功', 'data': {'GID': G3, 'channelNo': '2', 'deviceModel': 'dpc', 'operatorId': '100664'}}
-                  and mock.calls[-1][0] == 'getChargingBikeByQrCode.do' and mock.calls[-1][1] == {'openId': 'o1', 'qrCodeType': 'channel', 'qrCode': QR_C},
-                  '扫码: 插口码(qrCodeType=channel) 200, 平台的回答原样转回; 平台收到的类型是 channel', f'{c} {str(o)[:120]}')
-            rejected(PQ + k, form(qrCodeType='CHANNEL', qrCode=QR_C), 400, 'qrCodeType 大写的 CHANNEL 回 400(只认小写)', 'qrCodeType')
-            rejected(PQ + k, form(qrCodeType='device channel', qrCode=QR_C), 400, 'qrCodeType 里夹着别的字回 400', 'qrCodeType')
-            rejected(PQ + k, form(qrCodeType='channel', qrCode='12'), 400, '插口码不是 16 位数字回 400', 'qrCode')
-            c, o = pj('POST', PQ + k, form(qrCodeType='device', qrCode=QR_C))
-            check(c == 200 and o['platform'] == {'code': '400', 'msg': '设备未注册'},
-                  '扫码: 把插口码当设备码去查: 字段合格所以转给平台, 平台说设备未注册, 原样转回', str(o.get('platform')))
-            c, o = pj('POST', PQ + k, form(qrCodeType='device', qrCode=QR))
-            check(c == 200 and o['platform']['data']['GID'] == G1, '扫码: 设备码照旧', str(o.get('platform')))
+        c, o, got, calls = overview(PO + k, ','.join([GA, GB, GC, G1, G_BAD]))
+        ent = {e.get('GID'): e for e in got}
+        check(c == 200 and o.get('cached') == 0.0 and sorted(ent) == sorted([G1, GA, GB]),
+              '补查: 概况 = 附近回答里的设备 + 补查到的设备; 平台回别的错误的(GC)、不在名单上的(G_BAD)不并进去', f'{c} {sorted(ent)}')
+        check(ent.get(GA) == {'GID': GA, 'deviceName': '甲', 'allChannel': 5, 'freeChannel': 2, 'deviceStatus': '在线', 'byId': True},
+              '补查: 在线的设备换算成空闲数(只数状态 I 的插口)、总数、在线, 带 byId=true', str(ent.get(GA)))
+        check(ent.get(GB) == {'GID': GB, 'deviceStatus': '离线', 'byId': True}, '补查: 平台说"设备处于离线状态": 记为离线, 没有插口数', str(ent.get(GB)))
+        check('byId' not in ent[G1] and 'userId' not in json.dumps(o), '补查: 附近回答里的设备不带 byId; 应答里没有平台回答里的用户编号', '')
+        one = [x for x in calls if x[0] == 'chargingBike.do']
+        check(len(calls) == 4 and sum(1 for x in calls if x[0] == 'getNearDevice.do') == 1 and sorted(x[1]['GID'] for x in one) == sorted([GA, GB, GC])
+              and all(x[1].get('operatorId') == '100664' and x[1].get('openId') == 'o1' and str(x[1].get('timestamp', '')).isdigit()
+                      and set(x[1]) == {'openId', 'operatorId', 'GID', 'timestamp'} and x[2] == 'a3' for x in one),
+              '补查: 平台收到 1 次附近查询 + 名单里缺的 3 台各 1 次单桩状态(运营商 100664, 服务器自己的 openId、令牌、timestamp)',
+              str([(x[0], x[1].get('GID')) for x in calls]))
+        c, o, got, calls = overview(PO + k, GB)
+        check(c == 200 and [e['GID'] for e in got] == [GB] and 0 <= o.get('cached', -1) <= 2 and calls == [],
+              '补查: 缓存时间内再问: 不问平台, 只返回这次要的设备(补查的结果也共用)', f"{o.get('cached')} 平台被问 {len(calls)} 次")
+        c, o, got, calls = overview(PO + k, G1)
+        check(c == 200 and [e['GID'] for e in got] == [G1] and calls == [], '补查: 只要附近回答里有的设备时, 补查到的不并进来', str([e['GID'] for e in got]))
+        time.sleep(2.2)
+        STATUS_BY_GID[GC] = {"code": "00", "msg": "查询成功", "data": {"deviceName": "乙", "channelMap": {}}}       # 成功, 但没有插口数据
+        STATUS_BY_GID[GB] = {"code": "00", "msg": "查询成功", "data": {"deviceName": "丙", "channelMap": {"1": {"channelStatus": "C"}}}}
+        c, o, got, calls = overview(PO + k, ','.join([GA, GB, GC]))
+        ent = {e.get('GID'): e for e in got}
+        check(c == 200 and o.get('cached') == 0.0 and sorted(ent) == sorted([GA, GB])
+              and (ent[GB]['freeChannel'], ent[GB]['allChannel'], ent[GB]['deviceStatus'], ent[GB]['deviceName']) == (0, 1, '在线', '丙'),
+              '补查: 过了缓存时间再问: 重新问附近和单桩状态, 按这次的回答来; 成功但没有插口数据的(GC)不并进去', str(sorted(ent)))
+        time.sleep(2.2)
+        mock.fault_api, mock.fail = 'chargingBike.do', 6            # 3 台各两次都不回应(立刻重试的那一次也不回应); 附近查询不受影响
+        c, o, got, calls = overview(PO + k, ','.join([GA, GB, GC, G1]))
+        mock.fault_api = None
+        n_one = sum(1 for x in calls if x[0] == 'chargingBike.do')
+        check(c == 200 and o.get('cached') == 0.0 and [e['GID'] for e in got] == [G1] and mock.fail == 0 and n_one == 6,
+              '补查: 单桩状态两次都没问成: 概况照常 200, 附近的设备照常返回, 补查的 3 台这一次不并进去(不拿旧的顶替)',
+              f'{c} {[e.get("GID") for e in got]} 单桩状态被问 {n_one} 次')
+        c, o = pj('GET', PS + k)
+        st = o.get('stats', {})
+        check(c == 200 and st.get('byid_calls') == 9 and st.get('byid_failed') == 5 and st.get('getNearDevice.do') == 5
+              and st.get('platform_calls') == 15 and st.get('errors', 0) == 0,      # 没有 502/503 时 errors 这个键根本不会出现
+              '补查: 计数: 补查问平台 9 次(3 轮 x 3 台), 没并进去 5 次(别的错误 1、没有插口数据 1、没问成 3), 向平台一共 15 次(附近 3 次 + 补查 9 次 + 没问成后立刻重试 3 次), 概况被问 5 次, 没有 502/503', str(st))
+        # 上限: 换一个 BYID_MAX = 2 的实例(名单三台, 只补查名单顺序的前两台)
+        check(run2.count('BYID_MAX = 20') == 1, '补查: 上限 BYID_MAX 在文件里恰好出现一次', '')
+        svc.stop()
+        svc = Service(run2.replace('BYID_MAX = 20', 'BYID_MAX = 2'), SDIR, env={'EV_PLATFORM_CONF': conf})
+        check(svc.up, '补查: 换一个上限是 2 台的实例', svc.why_down())
+        base = svc.base
+        http('POST', base + '/update?key=' + KEY, json.dumps({'openId': 'o1', 'authorization': 'a3'}).encode())
+        PO2 = base + '/platform/getNearDevice.do' + k
+        c, o, got, calls = overview(PO2, ','.join([GA, GB, GC]))
+        one = sorted(x[1]['GID'] for x in calls if x[0] == 'chargingBike.do')
+        check(c == 200 and one == sorted([GC, GB]) and [e['GID'] for e in got] == [GB],
+              '补查: 一次最多补查上限台(名单顺序的前两台): 第三台这次没有问、也不在回答里', f'{one} {[e["GID"] for e in got]}')
+        open(piles_file, 'wb').write(b'not json')
+        time.sleep(2.2)
+        c, o, got, calls = overview(PO2, ','.join([GA, GB, GC]))
+        check(c == 200 and got == [] and [x[0] for x in calls] == ['getNearDevice.do'],
+              '补查: 名单读不出来时不补查, 附近的设备照常返回(这里没有要的设备, 所以是空的)', f'{c} {[x[0] for x in calls]}')
+        raw4 = json.dumps([P1[0], P3, {'gid': G1, 'name': '附近回答里有的那台', 'lat': 39.957, 'lng': 116.319, 'address': ''}],
+                          ensure_ascii=False, indent=1).encode()
+        open(piles_file, 'wb').write(raw4)                         # 名单里放上附近回答里有的一台(G1), 按名称排在最后
+        time.sleep(2.2)
+        c, o, got, calls = overview(PO2, ','.join([GA, GB, GC, G1]))
+        one = sorted(x[1]['GID'] for x in calls if x[0] == 'chargingBike.do')
+        check(c == 200 and one == sorted([GB, GC]) and G1 not in one and sorted(e['GID'] for e in got) == [GB, G1] and sum(1 for e in got if e['GID'] == G1) == 1
+              and 'byId' not in next(e for e in got if e['GID'] == G1),
+              '补查: 名单上、附近回答里也有的设备(G1)不再按编号查, 回答里只有附近的那一条', f'{one} {[e["GID"] for e in got]}')
+        open(piles_file, 'wb').write(raw2)
+        # ---- 扫码接口接受插口码 ----
+        PQ = base + '/platform/getChargingBikeByQrCode.do'      # 现在用的是上限是 2 台的那个实例
+        c, o = pj('POST', PQ + k, form(qrCodeType='channel', qrCode=QR_C))
+        check(c == 200 and o['platform'] == {'code': '00', 'msg': '查询成功', 'data': {'GID': G3, 'channelNo': '2', 'deviceModel': 'dpc', 'operatorId': '100664'}}
+              and mock.calls[-1][0] == 'getChargingBikeByQrCode.do' and mock.calls[-1][1] == {'openId': 'o1', 'qrCodeType': 'channel', 'qrCode': QR_C},
+              '扫码: 插口码(qrCodeType=channel) 200, 平台的回答原样转回; 平台收到的类型是 channel', f'{c} {str(o)[:120]}')
+        rejected(PQ + k, form(qrCodeType='CHANNEL', qrCode=QR_C), 400, 'qrCodeType 大写的 CHANNEL 回 400(只认小写)', 'qrCodeType')
+        rejected(PQ + k, form(qrCodeType='device channel', qrCode=QR_C), 400, 'qrCodeType 里夹着别的字回 400', 'qrCodeType')
+        rejected(PQ + k, form(qrCodeType='channel', qrCode='12'), 400, '插口码不是 16 位数字回 400', 'qrCode')
+        c, o = pj('POST', PQ + k, form(qrCodeType='device', qrCode=QR_C))
+        check(c == 200 and o['platform'] == {'code': '400', 'msg': '设备未注册'},
+              '扫码: 把插口码当设备码去查: 字段合格所以转给平台, 平台说设备未注册, 原样转回', str(o.get('platform')))
+        c, o = pj('POST', PQ + k, form(qrCodeType='device', qrCode=QR))
+        check(c == 200 and o['platform']['data']['GID'] == G1, '扫码: 设备码照旧', str(o.get('platform')))
         mock.shutdown()
         mock.server_close()
     finally:
         if svc is not None:
             svc.stop()
         errs = ''
-        for n in sorted(os.listdir(tmp)):
+        for n in sorted(os.listdir(tmp)):         # 各个实例的错误输出都写在 tmp 里
             if n.startswith('err_') and os.path.getsize(os.path.join(tmp, n)):
                 with open(os.path.join(tmp, n), 'rb') as f:
                     errs += '%s: %s\n' % (n, f.read().decode('utf-8', 'replace')[-300:])

@@ -2,38 +2,51 @@
 """从本机经公网网关实测令牌服务的代理接口(2026-11-30): App 以后就是这样查询的。只做只读查询(单桩实时状态、全校页概况), 不写任何东西。
 
 每一轮: 问 3 台桩的实时状态, 再问两次全校页概况(第二次多半在服务器 10 秒缓存之内)。
-记录每个请求的用时、HTTP 状态码、平台的 code、概况返回了几台。最后核对概况返回的正好是名单(research/school_piles.json)里的全部那些台:
+记录每个请求的用时、HTTP 状态码、平台的 code、概况返回了几台。最后核对概况返回的正好是名单(server/school_piles.json)里的全部那些台:
 放在默认位置的那几台是服务器按编号补查来的(回答里带 byId=true, 见下面 AT_DEFAULT 的说明), 其余来自平台的"附近设备"查询。
-密钥从本机不入库的 research/mitm/_server_token_store.py 里读, 不打印、不写进任何输出。
+密钥从本机不入库的 config/secrets.json 里读(tools/local_config.py), 不打印、不写进任何输出;
+环境变量 EVCHARGE_KEY 指定了密钥时用它(对着本机测试服务测量时, 密钥是测试密钥)。
 请求走同一条连接(服务器支持保持连接), 建连接和等应答的超时和 App 一样(5 秒 / 15 秒)。
 
-用法: python -I research/mitm/measure_proxy.py <主机> <端口> [轮数=5]
-退出码: 0 全部符合预期; 1 有不符合的; 2 读不到密钥或名单
+用法: python -I tools/measure_proxy.py [主机 端口] [轮数=5]      主机和端口不带时用 config 里的公网中转地址
+退出码: 0 全部符合预期; 1 有不符合的; 2 读不到配置、密钥或名单
 """
 import http.client
 import json
 import os
-import re
 import socket
 import sys
 import time
 import urllib.parse
+from urllib.parse import urlparse
 
 sys.stdout.reconfigure(encoding='utf-8')
-HOST, PORT = sys.argv[1], int(sys.argv[2])
-ROUNDS = int(sys.argv[3]) if len(sys.argv) > 3 else 5
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
-m = re.search(r'^ACCESS_KEY = "([0-9a-f]+)"', open(os.path.join(HERE, '_server_token_store.py'), encoding='utf-8').read(), re.M)
-if not m:
-    print('读不到密钥: research/mitm/_server_token_store.py 里没有 ACCESS_KEY')
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import local_config                          # noqa: E402
+
+try:
+    cfg = local_config.load()
+except local_config.ConfigError as e:
+    print(e)
     sys.exit(2)
-K = m.group(1)
-PILES = json.load(open(os.path.join(ROOT, 'research', 'school_piles.json'), encoding='utf-8'))
+u = urlparse(local_config.relay_base(cfg))
+HOST, PORT = u.hostname, u.port or 80
+args = sys.argv[1:]
+if len(args) > 1:                               # 带了"主机 端口"两个参数时用它们
+    HOST, PORT = args[0], int(args[1])
+    args = args[2:]
+ROUNDS = int(args[0]) if args else 5
+K = os.environ.get('EVCHARGE_KEY') or cfg['token_key']
+if not K:
+    print('读不到密钥: config/secrets.json 的 token_key 是空的')
+    sys.exit(2)
+PILES = json.load(open(os.path.join(ROOT, 'server', 'school_piles.json'), encoding='utf-8'))
 GIDS = [p['gid'] for p in PILES]
-assert GIDS and len(set(GIDS)) == len(GIDS), len(GIDS)      # 名单在服务器上维护(1.3.1 起), 台数以 research/school_piles.json 为准
+assert GIDS and len(set(GIDS)) == len(GIDS), len(GIDS)      # 名单在服务器上维护(1.3.1 起), 台数以 server/school_piles.json 为准
 # 服务器取概况用的是平台的"附近设备"查询(校园中心 1.5 公里)。名单里放在默认位置的学校中心的那几台, 平台登记的坐标不在校园里,
-# 这个查询不返回它们(2026-12-02 实测: 55 台里缺 3 台, 正是这几台)。2026-12-02 起服务器按编号补查它们(patch_token_store_byid.py,
+# 这个查询不返回它们(2026-12-02 实测: 55 台里缺 3 台, 正是这几台)。2026-12-02 起服务器按编号补查它们(令牌服务里的 _byid_* 函数,
 # 回答里带 byId=true), 所以概况应当返回名单上的全部
 AT_DEFAULT = [p for p in PILES if (p['lat'], p['lng']) == (39.960, 116.316)]
 EXPECT_GIDS = sorted(GIDS)

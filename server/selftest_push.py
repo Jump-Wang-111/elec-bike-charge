@@ -1,8 +1,8 @@
 """push_token.py、capture.py(推送部分)、renew.py(接上真实的 push_token)的本地回归。
 
 用一个模拟的令牌服务(本机随机端口上的一个小 HTTP 服务)测, 不连真实的令牌服务, 也不连平台。
-只能在 Linux 上运行(push_token.py 用了文件锁), 在服务器上、部署之前运行:
-    python3 selftest_push.py [这些脚本所在的目录: push_token.py、platform_addr.py、capture.py、renew.py]
+只能在 Linux 上运行(push_token.py 用了文件锁); 在 WSL 或服务器上运行, 不需要任何密钥文件(密钥在测试里换成测试密钥):
+    python3 selftest_push.py [这些脚本所在的目录: push_token.py、access_key.py、platform_addr.py、capture.py、renew.py]
 """
 import http.server
 import json
@@ -315,13 +315,26 @@ else:
 ok(all(KEY not in m for m in messages), "所有说明文字里都没有密钥")
 
 # ---------- 读密钥、读记录、把重新验证的结果写回记录 ----------
+import access_key  # noqa: E402
+
 reset()
-kf = os.path.join(TMP, "token_store_copy.py")
-open(kf, "w").write('ACCESS_KEY = "abc123def456"\n')
-ok(push_token.read_key(kf) == "abc123def456", "read_key: 从令牌服务的源文件里读出 ACCESS_KEY")
-open(kf, "w").write('X = 1\n')
-ok(push_token.read_key(kf) == "", "read_key: 文件里没有 ACCESS_KEY 那一行时返回空串")
-ok(push_token.read_key(os.path.join(TMP, "nope.py")) == "", "read_key: 文件不存在时返回空串, 不抛异常")
+kf = os.path.join(TMP, "secrets.json")
+saved_file = access_key.FILE                     # 平时读的是脚本所在目录里的那一份; 这里换成临时文件来测各种情况
+access_key.FILE = kf
+open(kf, "w").write('{"token_key": "abc123def456"}\n')
+ok(access_key.load() == "abc123def456", "access_key.load: 从 secrets.json 里读出 token_key")
+open(kf, "w").write('{"other": 1}\n')
+ok(access_key.load() == "", "access_key.load: 文件里没有 token_key 时返回空串")
+open(kf, "w").write('{not json')
+try:
+    access_key.load()
+    raised = ""
+except ValueError as e:
+    raised = str(e)
+ok("JSON" in raised, "access_key.load: 文件不是合法的 JSON 时报错(不猜)", )
+access_key.FILE = os.path.join(TMP, "no_such_secrets.json")
+ok(access_key.load() == "", "access_key.load: 文件不存在时返回空串, 不抛异常")
+access_key.FILE = saved_file
 
 reset()
 saved_key = push_token.KEY

@@ -46,11 +46,12 @@ xdotool type --delay 120 '车充安'; sleep 3
 #    找出所有图标条目并选文字最宽的那个。找不到时隔2秒重新截图, 最多3次(面板内容是异步加载的)。
 #    搜索框竖条: 窗口左边+171, 上边+40 起 1x40; 面板条目区: 窗口左边+90, 上边+83 起 170x480
 CX=$((X + 90)); CY=$((Y + 83))
+DIR=$(dirname "$(readlink -f "$0")")        # 这个脚本所在的目录(服务器上是 /opt/evcharge); find_mp_icon.py 也在那里
 for attempt in 1 2 3; do
   shot /tmp/wx_poke_search.png
   convert /tmp/wx_poke_search.png -crop 1x40+$((X + 171))+$((Y + 40)) +repage -depth 8 /tmp/wx_box.ppm
   convert /tmp/wx_poke_search.png -crop 170x480+${CX}+${CY} +repage -depth 8 /tmp/wx_panel.ppm
-  LOC=$(python3 /opt/mitm/find_mp_icon.py /tmp/wx_box.ppm /tmp/wx_panel.ppm)
+  LOC=$(python3 "$DIR/find_mp_icon.py" /tmp/wx_box.ppm /tmp/wx_panel.ppm)
   case "$LOC" in NOT_FOUND*) echo "icon locate (try $attempt): $LOC"; sleep 2;; *) break;; esac
 done
 echo "icon locate: $LOC"

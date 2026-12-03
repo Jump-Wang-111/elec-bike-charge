@@ -1,0 +1,12 @@
+# 本机专用的设置: Android SDK 的位置、给安装包签名的密钥文件的位置。
+# 这个模板入库; 实际的文件叫 local.properties, 不入库(里面是本机的路径)。照这个文件复制一份 local.properties, 填上实际的值。
+# 注意: 这是 Java 的 properties 格式, Windows 路径里的冒号和反斜杠前面要再加一个反斜杠, 例如
+#   sdk.dir=C\:\\Users\\<用户名>\\AppData\\Local\\Android\\Sdk
+
+# Android SDK 的目录(里面要有 platform-tools 和 build-tools)。构建 App、tools/publish_apk.py、tests/ 里的脚本都要用它
+sdk.dir=<Android SDK 的目录>
+
+# 一直用来给安装包签名的密钥文件。Android 只允许用同一把密钥签过的包覆盖安装, App 里的更新功能靠这一点;
+# 这把密钥丢了, 已经装了 App 的人就再也不能覆盖更新, 所以在项目之外另有一份备份。
+# 不写这一行时用 Android 默认的 ~/.android/debug.keystore; 写了而文件不在时构建会报错, 不会悄悄换一把密钥
+evcharge.debugKeystore=<签名密钥文件的路径>

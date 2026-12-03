@@ -13,9 +13,10 @@
 本文件里有一个常驻的推送线程: 每截获一个新令牌, 立刻推一次; 没有成功(令牌服务那一刻不可用, 或者推送时出了异常)时每
 RETRY_SEC 秒重试一次, 直到令牌服务确认收到。推送成功的标准是"从令牌服务读回来的就是刚推送的令牌", 不是"发出去了"。
 截到了令牌但验证它时出了网络错误(记录里 probe_code 是 ERR): 同一个线程每 RETRY_SEC 秒重新验证一次, 验成了就推送。
-平台的接口地址每次使用时从 /opt/evcharge/platform.json 现读(platform_addr.py), 平台换域名后不用重启代理。
+平台的接口地址每次使用时从同目录的 platform.json 现读(platform_addr.py), 平台换域名后不用重启代理。
 """
 import json
+import os
 import sys
 import threading
 import time
@@ -24,9 +25,10 @@ import urllib.request
 
 from mitmproxy import ctx, http
 
-sys.path.insert(0, "/opt/mitm")
-import platform_addr
-import push_token
+HERE = os.path.dirname(os.path.abspath(__file__))      # 服务器上是 /opt/evcharge; 其余脚本都在同一个目录里
+sys.path.insert(0, HERE)
+import platform_addr   # noqa: E402
+import push_token   # noqa: E402
 
 RETRY_SEC = 30.0            # 推送没有成功(包括推送时出了异常)时隔多少秒重试; 截到了但没验成的令牌也按这个间隔重新验证
 

@@ -1,23 +1,25 @@
 #!/usr/bin/env python3
 """验证捕获的令牌: 用它实际查询充电桩状态, 并确认 token_store 里就是这一对。输出打码。
-平台的接口地址从 /opt/evcharge/platform.json 读, 密钥从令牌服务的源文件读(push_token.KEY), 这个脚本里都不写死。"""
+平台的接口地址从同目录的 platform.json 读, 密钥从同目录的 secrets.json 读(push_token.KEY), 这个脚本里都不写死。"""
 import json
+import os
 import sys
 import time
 import urllib.parse
 import urllib.request
 from collections import Counter
 
-sys.path.insert(0, '/opt/mitm')
-import platform_addr
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import platform_addr   # noqa: E402
 import push_token   # noqa: E402
 
 if not push_token.KEY:
-    print('读不到令牌服务的密钥(/opt/evcharge/token_store.py 里没有 ACCESS_KEY)')
+    print('读不到令牌服务的密钥(同目录的 secrets.json 里没有 token_key, 或者这个文件不在)')
     sys.exit(1)
 
 
-d = json.load(open('/opt/mitm/data/last_token.json'))
+d = json.load(open(os.path.join(HERE, 'data', 'last_token.json')))
 age = (time.time() * 1000 - d['ts']) / 1000
 print(f"captured {age:.0f}s ago, openId={d['openId'][:8]}... token len={len(d['authorization'])} mask={d['authorization'][:4]}...{d['authorization'][-4:]}")
 

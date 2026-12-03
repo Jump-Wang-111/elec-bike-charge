@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""把全校充电桩的名单(research/school_piles.json)发布到服务器。名单在服务器上维护: 加桩、删桩、改坐标只改这个文件再发布,
+"""把全校充电桩的名单(server/school_piles.json)发布到服务器。名单在服务器上维护: 加桩、删桩、改坐标只改这个文件再发布,
 装了 App 的人下次打开 App 时就拿到新的名单, 不用发新的安装包。
 
 用法(在项目根目录):
-  python -I research/mitm/publish_piles.py [名单文件]           只核对: 本地按规则核对, 并和服务器上现在的名单比较, 列出差别
-  python -I research/mitm/publish_piles.py [名单文件] --run     发布
+  python -I tools/publish_piles.py [名单文件]           只核对: 本地按规则核对, 并和服务器上现在的名单比较, 列出差别
+  python -I tools/publish_piles.py [名单文件] --run     发布
 做法:
-  1. 本地按规则核对(规则在 piles_rules.py), 打印台数和版本
+  1. 本地按规则核对(规则在 server/piles_rules.py), 打印台数和版本
   2. 取服务器上现在的名单, 和新的比较: 新增、删除、改动的各是哪些
   3. 【不带 --run 到此为止】
   4. 上传到 /opt/evcharge/piles/incoming/school_piles.json。在服务器上核对三件事, 任何一件不对都停, 不替换文件:
-       /opt/mitm/piles_rules.py 和仓库里的逐字节一致(两边对"合格"的理解必须一样);
-       名单接口在(GET /piles 回 200 或 503; 回 404 说明还没部署 patch_token_store_piles.py);
+       服务器上的 /opt/evcharge/piles_rules.py 和仓库里的逐字节一致(两边对"合格"的理解必须一样);
+       名单接口在(GET /piles 回 200 或 503);
        用服务器上的规则文件再核对一遍上传的文件(排除上传损坏)
   5. 原子替换 /opt/evcharge/school_piles.json, 旧的留一份备份 school_piles.json.bak-<时间>。不用重启令牌服务
   6. 在服务器本机问一次 GET /piles: 数量和版本要和新名单一致
@@ -25,16 +25,19 @@ import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(ROOT, 'server'))
 import piles_rules   # noqa: E402
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
 VPS = os.path.join(HERE, 'vps.py')
-DEFAULT = os.path.join(ROOT, 'research', 'school_piles.json')
+DEFAULT = os.path.join(ROOT, 'server', 'school_piles.json')
 LIVE = '/opt/evcharge/school_piles.json'
 INCOMING = '/opt/evcharge/piles/incoming/school_piles.json'
-RULES = '/opt/mitm/piles_rules.py'
+RULES = '/opt/evcharge/piles_rules.py'
+# 在服务器上读令牌服务密钥(服务器上的 secrets.json, 只 root 和 mitm 组能读), 只放进变量, 不打印
+READ_KEY = '''K=$(python3 -c 'import json; print(json.load(open("/opt/evcharge/secrets.json"))["token_key"])' 2>/dev/null)
+[ "${#K}" -ge 16 ] || { echo "STOP: 读不到服务器上的令牌服务密钥(/opt/evcharge/secrets.json 的 token_key)"; exit 1; }'''
 
 
 class PublishError(Exception):
@@ -75,12 +78,11 @@ RULES="$1"; HASH="$2"; FILE="$3"
 GOT=$(sha256sum "$RULES" 2>/dev/null | cut -d' ' -f1)
 [ "$GOT" = "$HASH" ] || { echo "STOP: 服务器上的 $RULES 和仓库里的不一致(服务器 ${GOT:0:16}, 仓库 ${HASH:0:16}), 先部署它"; exit 1; }
 [ -f "$FILE" ] || { echo "STOP: 服务器上没有上传的文件 $FILE"; exit 1; }
-K=$(sed -n 's/^ACCESS_KEY = "\([0-9a-f]*\)".*/\1/p' /opt/evcharge/token_store.py)
-[ "${#K}" -ge 16 ] || { echo "STOP: 读不到令牌服务文件里的密钥"; exit 1; }
+@@READ_KEY@@
 CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:8734/piles?key=$K")
 case "$CODE" in
   200|503) echo "名单接口在(GET /piles 回 $CODE)" ;;
-  404) echo "STOP: 服务器上还没有名单接口(GET /piles 回 404): 先部署 patch_token_store_piles.py"; exit 1 ;;
+  404) echo "STOP: 服务器上还没有名单接口(GET /piles 回 404): 先用 tools/sync_server.py 同步服务器上的文件"; exit 1 ;;
   *) echo "STOP: GET /piles 回了 HTTP $CODE"; exit 1 ;;
 esac
 python3 -I -B - "$RULES" "$FILE" <<'PY'
@@ -105,7 +107,7 @@ BAK="$LIVE.bak-$(date -u +%Y%m%d-%H%M%S)"
 if [ -f "$LIVE" ]; then cp -p "$LIVE" "$BAK" || { echo "STOP: 备份旧的名单失败"; exit 1; }; fi
 chown root:root "$FILE" && chmod 644 "$FILE" || { echo "STOP: 改不了上传文件的属主或权限"; exit 1; }
 mv -f "$FILE" "$LIVE" || { echo "STOP: 替换 $LIVE 失败"; exit 1; }
-K=$(sed -n 's/^ACCESS_KEY = "\([0-9a-f]*\)".*/\1/p' /opt/evcharge/token_store.py)
+@@READ_KEY@@
 BODY=$(curl -s --max-time 5 "http://127.0.0.1:8734/piles?key=$K")
 python3 -I -B - "$BODY" "$WANT" "$N" <<'PY'
 import json, sys
@@ -120,6 +122,9 @@ PY
 [ $? -eq 0 ] || { echo "STOP: 接口没有返回新名单"; exit 1; }
 if [ -f "$BAK" ]; then echo "旧的名单备份在 $BAK"; echo "回滚: cp -p $BAK $LIVE"; else echo "之前服务器上没有名单文件(这是第一次发布)"; fi
 '''
+
+CHECK = CHECK.replace('@@READ_KEY@@', READ_KEY)
+PUBLISH = PUBLISH.replace('@@READ_KEY@@', READ_KEY)
 
 
 def diff(old, new):
@@ -183,7 +188,7 @@ def main():
         if rc != 0:
             raise PublishError('上传失败: %s' % out[-300:])
         print('已上传 %s -> %s' % (path, INCOMING))
-        rules_hash = hashlib.sha256(open(os.path.join(HERE, 'piles_rules.py'), 'rb').read()).hexdigest()
+        rules_hash = hashlib.sha256(open(os.path.join(ROOT, 'server', 'piles_rules.py'), 'rb').read()).hexdigest()
         rc, out = sh(CHECK, RULES, rules_hash, INCOMING)
         print(out)
         if rc != 0:

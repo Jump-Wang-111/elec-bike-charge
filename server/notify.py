@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """发通知邮件。续期脚本(renew.py)调用; 也可以手动发一封测试邮件。
-账号在一个只有 root 能读的配置文件里: /opt/evcharge/notify.json
+账号在一个只有 root 能读的配置文件里: 同目录的 notify.json(服务器上是 /opt/evcharge/notify.json; 模板是 notify.example.json)
     {"smtp_host": "…", "smtp_port": 465, "user": "发件邮箱", "password": "…", "to": ["收件邮箱", ...]}
 连接用 SSL(465 端口), 登录只试一次(AUTH PLAIN), 失败就报原因, 不反复试。
 错误信息里不带密码; 邮件正文里不放令牌、密钥、账号编号(内容由调用方给)。
@@ -16,7 +16,7 @@ import sys
 import time
 from email.message import EmailMessage
 
-CONF = "/opt/evcharge/notify.json"
+CONF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notify.json")
 
 
 def load(path=None):

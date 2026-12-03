@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""查看、删除"现场记录的桩位置"(令牌服务 token_store.py 存在 /opt/evcharge/fixes.json 里的记录)。在服务器上以 root 运行。
+"""查看、删除"现场记录的桩位置"(令牌服务 token_store.py 存在同目录 fixes.json 里的记录; 服务器上是 /opt/evcharge/)。在服务器上以 root 运行。
 
-  python3 /opt/mitm/fixes_tool.py list [桩编号]     每台桩列出每条记录(序号、时间、位置、精度、名字)和分组结果
-  python3 /opt/mitm/fixes_tool.py drop 桩编号 序号   删除这一条。序号见 list; 删除后其余记录的序号会往前挪, 要重新 list
+  python3 fixes_tool.py list [桩编号]     每台桩列出每条记录(序号、时间、位置、精度、名字)和分组结果
+  python3 fixes_tool.py drop 桩编号 序号   删除这一条。序号见 list; 删除后其余记录的序号会往前挪, 要重新 list
 记错了、桩挪走了、名字乱填了, 用它删除。删除之后, 各个 App 下一次取记录时就会看到变化。
 
 读文件、写文件、分组都直接用令牌服务文件里的函数(把它当模块读进来, 不启动服务), 所以规则只有一份。
 存储和分组在同一个文件锁里完成, 不会和正在处理上传的服务撞上。
 
---service <文件>  指定另一份 token_store.py(自检时用), 默认是服务器上的那份
+--service <文件>  指定另一份 token_store.py(自检时用), 默认是同目录的那一份
 退出码: 0 成功; 1 用法不对、没有这台桩或这个序号; 2 记录文件读不出来或写不进去
 """
 import importlib.util
+import os
 import sys
 
+HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True        # 不在服务器的目录里留下 __pycache__
 
 
@@ -30,7 +32,7 @@ def when(ms):
 
 
 def main(argv):
-    path = "/opt/evcharge/token_store.py"
+    path = os.path.join(HERE, "token_store.py")
     if "--service" in argv:
         i = argv.index("--service")
         path, argv = argv[i + 1], argv[:i] + argv[i + 2:]

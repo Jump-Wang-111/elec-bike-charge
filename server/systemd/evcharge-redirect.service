@@ -7,7 +7,7 @@ Before=evcharge-mitm.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/local/sbin/evcharge-iptables.sh
+ExecStart=/opt/evcharge/iptables.sh
 
 [Install]
 WantedBy=multi-user.target

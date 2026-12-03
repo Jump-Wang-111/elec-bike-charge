@@ -17,11 +17,12 @@ capture.py 每截获一个新令牌就重写整个文件, pushed 从 false 开�
 同时推送: 推送线程和 evcharge-renew.sh 可能同时调用 attempt()。读、改文件都在文件锁 last_token.lock 里做;
 推送本身不占锁。推送结束后先在锁里确认"文件里的令牌还是刚才推的那个"再记结果,
 所以文件里换成了更新的令牌时, 不会把旧令牌的结果记到新令牌上, 也不会把已经作废的旧令牌留在 last_token.json 里。
+
+文件都在本目录下(服务器上是 /opt/evcharge): data/last_token.json、data/last_token.lock、secrets.json(密钥, 见 access_key.py)。
 """
 import fcntl
 import json
 import os
-import re
 import stat
 import sys
 import time
@@ -30,25 +31,16 @@ import urllib.parse
 import urllib.request
 from collections import namedtuple
 
-STATE = "/opt/mitm/data/last_token.json"
-LOCK = "/opt/mitm/data/last_token.lock"
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)               # python -I 不会自动加上脚本所在的目录
+import access_key   # noqa: E402
+
+STATE = os.path.join(HERE, "data", "last_token.json")
+LOCK = os.path.join(HERE, "data", "last_token.lock")
 BASE = "http://127.0.0.1:8734"     # 令牌服务(同一台机器)
-TOKEN_STORE = "/opt/evcharge/token_store.py"   # 令牌服务的源文件; 密钥就是它里面 ACCESS_KEY 那一行的值
 TIMEOUT = 4.0                     # 每个请求最多等几秒
 
-
-def read_key(path=TOKEN_STORE):
-    """从令牌服务的源文件里读 ACCESS_KEY。读不到返回空串、不抛异常, 原因在真正要用密钥的时候报。
-    (令牌服务那个文件归 root 所有、所有用户可读, 所以以 mitm 用户运行的推送也读得到)"""
-    try:
-        with open(path, encoding="utf-8") as f:
-            m = re.search(r'^ACCESS_KEY = "([^"]+)"', f.read(), re.M)
-    except OSError:
-        return ""
-    return m.group(1) if m else ""
-
-
-KEY = read_key()                  # 与令牌服务的 ACCESS_KEY 相同; 自检会把它换成测试密钥
+KEY = access_key.load()           # 与令牌服务的密钥相同(两边读的是同一个 secrets.json); 自检会把它换成测试密钥
 
 # pending: 调用之后文件里还有没有等着推送的令牌。ok: 这次调用的目的达到了(没有要推的, 或者推成功了)
 Result = namedtuple("Result", "pending ok message")
@@ -177,7 +169,7 @@ def _request(method, path, body=None):
 def push(open_id, authorization):
     """推一次并确认。成功返回 None, 失败抛 PushError"""
     if not KEY:
-        raise PushError("读不到令牌服务的密钥(%s 里没有 ACCESS_KEY 那一行)" % TOKEN_STORE)
+        raise PushError("读不到令牌服务的密钥(%s 里没有 token_key, 或者这个文件不在)" % access_key.FILE)
     body = json.dumps({"openId": open_id, "authorization": authorization}).encode()
     code, text = _request("POST", "/update", body)
     if code != 200:
