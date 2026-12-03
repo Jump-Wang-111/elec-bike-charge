@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """测试用: 独立计算"全校页按距离排序"应有的结果——每台桩到某个位置的距离。
 有现场记录的桩用本机测试服务(test_server.py)给的记录位置, 其余用平台登记的位置; 输入的位置是 WGS-84(模拟定位推的)。
-换算和距离公式照 App 里的(Geo.kt)另写一遍(Python 版); 之前与两个第三方实现逐点比对过(见 _sort/check_gcj.py)。
+换算和距离公式照 App 里的(Geo.kt)另写一遍(Python 版); 之前与两个第三方实现逐点比对过(见 research/coordinates/check_gcj.py)。
 用法(在项目根目录): python -I tests/app/expect_fix.py <纬度 WGS-84> <经度 WGS-84> > <输出文件>
 输出每行: 名次、距离、名称、来源(记录/平台)、用的坐标, 用制表符分开。再交给 cmp_sort.py 与 App 里读到的比对。"""
 import json

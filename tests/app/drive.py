@@ -17,7 +17,7 @@ import android_sdk                          # noqa: E402
 ADB = android_sdk.adb()                     # platform-tools 里的 adb, 位置从 android/local.properties 读
 PKG = 'com.jumpwang.evcharge'
 HERE = os.path.dirname(os.path.abspath(__file__))
-SHOTS = os.path.join(os.path.dirname(HERE), '_emu', 'shots')
+SHOTS = os.path.join(os.path.dirname(HERE), 'emulator', 'shots')      # tests/emulator/shots/(不入库)
 
 
 def sh(*args, timeout=60):

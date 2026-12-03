@@ -32,7 +32,7 @@
 4. 令牌形如 16字节base64（22 位加结尾的两个等号），登录响应JSON中`=`会被转义为
    `\u003d`，且authorization关键字可能被二进制字节切断——提取时按
    "base64+\u003d指纹"和"authorization+近距base64"两种特征抓取（见token_server.py）
-5. 提取方法: 电脑微信打开小程序后，扫描 WeChatAppEx.exe 进程内存（research/token_server.py，
+5. 提取方法: 电脑微信打开小程序后，扫描 WeChatAppEx.exe 进程内存（当时的脚本 token_server.py，已删除；
    已实现全自动: 杀旧实例→generateScheme.do生成启动链接→拉起小程序→前台保活→内存扫描→验证）
    → **2026-11-23 起已弃用**。令牌改由服务器拦截小程序的换令牌响应(userAuthorization.do)获得，
    见《事故复盘与机制契约.md》第十节。PC 推送器已停用。
@@ -102,7 +102,7 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
   firmwareVersion、operatorName、lastHeartTime 等), 没有经纬度。
 - App 点位置按钮时用服务器上的整表：令牌服务提供 `GET /devices?key=&gids=G1,G2`，只返回指定 GID 的
   lat/lng/address/name（约 1KB）。不带 gids 时返回整张表（388KB）。服务器 `evcharge-devices.timer`
-  每 2 小时拉一次全表，存 `/opt/mitm/data/devices.json`。App 把列表里所有还缺坐标的桩的 GID 放进一次请求，
+  每 2 小时拉一次全表，存 `/opt/evcharge/data/devices.json`（2026-12-03 的目录迁移之前在 `/opt/mitm/data/`）。App 把列表里所有还缺坐标的桩的 GID 放进一次请求，
   取到后存进桩记录，之后不再联网。
   位置表拉取脚本每一页请求前会重新读令牌：平台发出新令牌时上一个令牌立即作废（2026-11-24 复盘确认）。
 - App 内的离线地图用的是高德瓦片，也是 GCJ-02，所以这些坐标在地图上直接标注、不做坐标转换
@@ -150,10 +150,10 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 | `GET /piles?key=` | 返回全校充电桩的名单 `{ok, version, count, piles: [{gid, name, lat, lng, address}]}`（1.3.1 起的 App 用，名单在服务器上维护） |
 
 全校名单接口（2026-12-02 起部署，1.3.1 的 App 用）的规则：
-- 名单文件是 `/opt/evcharge/school_piles.json`，仓库里的正本是 `research/school_piles.json`，用 `mitm/publish_piles.py` 发布（替换文件，不用重启服务）。
+- 名单文件是 `/opt/evcharge/school_piles.json`，仓库里的正本是 `server/school_piles.json`，用 `tools/publish_piles.py` 发布（替换文件，不用重启服务）。
 - `version` 是名单文件内容的 SHA-256。请求带 `If-None-Match: "<version>"` 而名单没有变时回 304（没有正文）。
 - 文件不存在、读不出来或核对不过时回 503，`msg` 里写明原因，不拿旧名单顶替。403 密钥不对；计入限速；不逐条记日志。
-- 名单的规则（`mitm/piles_rules.py`，服务、发布工具、自检共用这一份）：UTF-8 的 JSON 数组，1–300 项，按名称排序；
+- 名单的规则（`server/piles_rules.py`，服务、发布工具、自检共用这一份）：UTF-8 的 JSON 数组，1–300 项，按名称排序；
   每项恰好五个字段 `gid`（16 位大写十六进制，不重复）、`name`（非空、无首尾空格、最多 60 字）、`lat`、`lng`（数字，且在校园范围内：
   纬度 39.9535–39.9668、经度 116.3080–116.3240）、`address`（可为空，最多 200 字）。
 - 平台的"附近设备"查询不返回学校所有的桩，名单不能靠它自动生成（契约文档第二十六节）。
@@ -167,7 +167,7 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 - 服务器向平台问的时候：没问成立刻用同一个令牌再问一次；平台回 `02` 而这期间令牌换了，用新令牌再问一次。各最多一次。
 - 全校页概况：服务器向平台查"学校中心 1.5 公里内"，再只留下 `gids` 里的设备。平台的原样回答最多留 10 秒，期间所有人共用。
   实测从外面问：第一次 3.5–3.9 秒（平台那个接口慢），10 秒内再问 45 毫秒；单桩实时状态 0.45–0.65 秒。
-- **概况补查**（2026-12-02 起，`mitm/patch_token_store_byid.py`）：平台的"附近设备"按设备登记的坐标筛选，坐标登记错了或没登记的设备不在回答里。
+- **概况补查**（2026-12-02 起；现在在 `server/token_store.py` 里）：平台的"附近设备"按设备登记的坐标筛选，坐标登记错了或没登记的设备不在回答里。
   每次概况向平台重新问的时候，服务器对"名单上有、回答里没有"的编号逐台调单桩状态接口（同时问），换算成和附近设备一样的几项并进回答：
   `GID`、`deviceName`、`allChannel`、`freeChannel`、`deviceStatus`，另带 `byId: true`。空闲数只数状态是 `I`（空闲）的插口
   （2026-12-02 用 47 台在线的设备和平台自己的 `freeChannel` 逐台对过）；平台说"设备处于离线状态"的记为离线、没有插口数；
@@ -175,7 +175,7 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
   单桩状态接口要带运营商编号，固定用 100664；一次最多补查 20 台；名单读不出来时不补查。补查的结果和附近的回答一起缓存 10 秒。
   实测从外面问：56 台（其中补查 4 台）第一次 3.4–4.3 秒，10 秒内再问 51–135 毫秒。
 - 扫码查设备的 `qrCodeType` 只认小写的 `device`、`channel`，别的回 400。
-- 日志脱敏（2026-12-02 起，`mitm/patch_token_store_logmask.py`）：逐条记日志的接口，请求行里任何位置的 `key=` 后面的值都换成 `***`；
+- 日志脱敏（2026-12-02 起；现在在 `server/token_store.py` 里）：逐条记日志的接口，请求行里任何位置的 `key=` 后面的值都换成 `***`；
   之前只处理密钥在第一个参数位置的请求。
 - 代理接口不逐条记日志，只计数。平台的接口地址从 `/opt/evcharge/platform.json` 现读（见契约文档第二十二节）。
 
@@ -203,53 +203,33 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 
 ## 相关文件
 
-- `decode_qr.py` - 充电桩照片二维码解码
-- `wxapkg_tool.py` - PC小程序包解密解密工具（AES-256-CBC + wxid[-2]单字节XOR）
-- `verify_core.py` - API验证脚本
-- `mp/wx4585a754e4a51df5/` - 小程序反编译产物（appid: wx4585a754e4a51df5）
-- `mitm/diag_user.py` - 查某个微信在平台的注册/登录状态（在服务器上运行，用最近捕获的令牌）
-- `mitm/diag_location.py` - 拉取学校周边设备位置表并核对指定 GID（在服务器上运行）
-- `mitm/fetch_devices.py` - 服务器定时任务用的位置表拉取脚本（每页请求前重读令牌）
-- `mitm/selftest_fetch_devices.py` - 拉取脚本的本地回归（模拟平台，不联网）
-- `mitm/patch_token_store.py`、`mitm/patch_token_store_gids.py`、`mitm/patch_token_store_fixes.py` - 给服务器上的令牌服务就地加接口（/devices、按编号过滤、/fix 与 /fixes）
-- `mitm/selftest_token_store.py` - 令牌服务的本地回归（十个补丁 + 接口行为，324 项；`--without-proxy` 是不打、不测代理接口、名单接口和补查的模式，205 项）
-- `mitm/fixes_tool.py` - 在服务器上列出、删除现场记录的桩位置
-- `mitm/deploy_fixes.sh` - 部署 /fix 与 /fixes（不带参数只核对，--run 执行）
-- `mitm/patch_token_store_app.py` - 给令牌服务就地加 /app/latest 与 /app/apk（App 更新）
-- `mitm/app_release.py` - 在服务器上发布、查看、回退、撤掉 App 的版本（装在 /opt/mitm）
-- `mitm/publish_apk.py` - 在本机发布 App 的新版本（读版本号、核对签名指纹、上传、让服务器核对）
-- `mitm/deploy_app.sh` - 部署 /app 两个接口和发布工具（不带参数只核对，--run 执行）
-- `mitm/vps.py` - 从本机连服务器执行命令、脚本、上传下载
-- `mitm/push_token.py` - 服务器上推送令牌的程序：把新令牌发给令牌服务，再读回来核对（2026-11-25 起"推送成功"以这个核对为准）
-- `mitm/selftest_push.py` - 推送、确认、重试的本地回归（74 项，模拟的令牌服务）
-- `mitm/watch_next.sh` - 等下一次换令牌并看结果
-- `mitm/patch_token_store_keepalive.py`、`mitm/patch_token_store_nodelay.py`、`mitm/patch_token_store_proxy.py` - 给令牌服务就地打开保持连接、关掉 Nagle、加代理接口
-- `mitm/deploy_proxy.sh` - 分步部署上面三个补丁和下面的名单接口、补查、日志打码三个补丁（`keepalive|nodelay|proxy|piles|byid|logmask`；不带参数只核对，`--run` 执行，`--verify` 只验证）
-- `mitm/patch_token_store_piles.py`、`mitm/piles_rules.py` - 给令牌服务就地加全校名单接口 `GET /piles`；名单的规则（服务、发布工具、自检共用，装在 /opt/mitm）
-- `mitm/publish_piles.py` - 把 `research/school_piles.json` 发布到服务器（本机核对、和服务器上现在的名单比较、上传后服务器再核对、原子替换、验证；不带 `--run` 只核对）
-- `mitm/patch_token_store_byid.py` - 给令牌服务加概况补查（名单上有、附近查询没有返回的设备按编号逐台查并进概况）和扫码接口接受插口码；要在名单补丁之后装
-- `mitm/patch_token_store_logmask.py` - 修日志脱敏的缺陷：密钥不在第一个参数位置时也打码（只加两行；不改变记什么）
-- `mitm/measure_keepalive.py`、`mitm/measure_proxy.py` - 从本机经公网实测保持连接和代理接口（只读）
-- `_fix/test_server.py` - 本机的测试用令牌服务：打全部十个补丁，同一个进程里带一个模拟的充电桩平台（`mock_platform.py`）
-- `_fix/mock_platform.py` - 模拟的充电桩平台：只实现 App 用到的三个接口，可以按控制文件制造故障，记录收到的每个请求
-- `_fix/fault_proxy.py` - 夹在模拟器和测试服务之间的转发器，按控制文件让请求失败（502/503/504/429、断开、挂着不回、截断、拒绝连接）
-- `_fix/retry_test.py` - 在模拟器上验证 App 的查询经由服务器、重试规则和全校名单（15 个场景）
-- `_fix/qr_test.py`、`_fix/qr_images.py` - 在模拟器上走一遍"从相册选二维码照片添加充电桩"：设备码、插口码、重复添加、平台不认识、不是充电桩的二维码、启动时解析、旧格式的记录（8 个用例）；测试图片由 `qr_images.py` 生成；`_fix/real_scan_test.py` 对真实服务器用真实照片走一遍添加
-- `_fix/real_server_test.py` - 在模拟器上对真实服务器做端到端测试（只读）
-- `_fix/real_update_test.py` - 在模拟器上走一遍 App 内更新（装旧版，经真实服务器下载安装包装成新版）
-- `mitm/iptables.sh` - 服务器上的防火墙规则脚本（线上叫 `/usr/local/sbin/evcharge-iptables.sh`）：重定向发往平台的连接，并禁止代理程序去连 8080 端口
-- `mitm/deploy_harden.sh`、`mitm/verify_harden.sh`、`mitm/inspect_harden.sh` - 代理程序加固（只监听本机、不许连自己的 8080）的部署、验证、部署前检查
-- `mitm/dump_nearby.sh` - 在服务器上向平台查一次学校周边 1.5 公里内的设备（输出给下一个脚本用）
-- `gen_school_piles.py` - 把上面查询结果里的候选和仓库里的名单 `research/school_piles.json` 比较，报告哪些可以加、哪些名单里有而平台没返回
-- `school_piles.json` - 全校充电桩的名单，服务器上维护的那一份的正本（1.3.1 起不再打包进安装包）
-- `maptiles/build_campus_tiles.py` - 生成 App 内嵌离线地图的瓦片包（campus_v2.mbtiles），仅限自用
-- `_sort/expect.py`、`_sort/compare.py`、`_sort/collect_school.py` - 独立计算"按距离排序"应有的结果, 并与模拟器上 App 显示的逐行比对
-  (`expect.py`、`check_gcj.py`、`pairs.py`、`dist_check.py` 需要第三方实现, 放在本目录的 `pylib` 里, 下载方法写在脚本开头)
-- `_sort/mock.py`、`_sort/scenario.py`、`_sort/home.py`、`_sort/school.py`、`_sort/ui.py` - 在模拟器上控制定位来源、测试首页和全校页的排序
-- `_sort/tiles.py`、`_sort/marks.py` - 从离线瓦片包拼出地图并标出桩的位置, 用来核对坐标系
-- `_sort/osm/campus.osm.json` - 学校周边的 OpenStreetMap 地物(2026-11-25 下载; 没有充电桩, 校园主体里只有 44 个有名字的地物)
-- `_sort/osm_campus.py`、`_sort/osm_piles.py`、`_sort/osm_stats.py` - 列出校内有名字的地物; 每台桩到各建筑的距离; 52 台的平台坐标各落在哪个区域
-- `_sort/pos_map.py` - 把离线瓦片拼成地图, 标出桩的平台坐标和 OpenStreetMap 的建筑轮廓(图片在 `_sort/shots_pos/`)
-- `_upd/` - 测试 App 更新用的工具: 构建两个只差版本号的安装包、断线代理、操作模拟器、经公网下载的测试(见《事故复盘与机制契约.md》第十九节)
-- `_sort/amap_piles.py` - 用高德自己的数据核对平台给的桩坐标(平台坐标落在高德的哪里、离高德上同名的楼多远)
-- `mitm/probe_location.sh` - 在服务器上只读查询平台另外几个可能带位置的接口(输出保存在 `_sort/probe_platform.txt`)
+目录的说明见各目录的 README（[server](../server/README.md)、[tests](../tests/README.md)、[research](../research/README.md)）。
+2026-12-03 之前服务器端是"原稿加补丁、每个功能一个部署脚本"，那些补丁和部署脚本已经删掉（历史里有）；
+下面列的是现在的文件。
+
+**服务器端**（`server/`，和服务器上的 `/opt/evcharge/` 一一对应）
+
+- `server/token_store.py` - 令牌服务本身：本文档里的全部接口都在这一个文件里（部署用 `tools/sync_server.py`）
+- `server/fetch_devices.py` - 服务器定时任务用的位置表拉取脚本（每页请求前重读令牌）；`server/selftest_fetch_devices.py` 是它的本地回归
+- `server/piles_rules.py`、`server/school_piles.json` - 全校名单的规则和正本；`tools/publish_piles.py` 发布到服务器
+- `server/verify_capture.py` - 在服务器上验证接到的令牌：用它实际查一次充电桩状态，并确认令牌服务里就是这一对（输出打码）
+- `tools/dump_nearby.sh`、`tools/gen_school_piles.py` - 在服务器上向平台查一次学校周边的设备，和仓库里的名单比较
+- `tools/measure_proxy.py` - 从本机经公网实测代理接口（只读）
+
+**本机测试**（`tests/`）
+
+- `tests/server/test_server.py` - 本机的测试用令牌服务：仓库 `server/` 的令牌服务原样摆进临时目录，同一个进程里带一个模拟的充电桩平台
+  （`mock_platform.py`：只实现 App 用到的三个接口，可以按控制文件制造故障，记录收到的每个请求）
+- `tests/server/fault_proxy.py` - 夹在模拟器和测试服务之间的转发器，按控制文件让请求失败（502/503/504/429、断开、挂着不回、截断、拒绝连接）
+- `tests/app/retry_test.py`、`qr_test.py`、`real_server_test.py`、`real_update_test.py`、`real_scan_test.py` - 模拟器上的各项测试
+  （重试规则和全校名单、扫码添加、对真实服务器的端到端、App 内更新），见 tests/README.md
+
+**调研**（`research/`）
+
+- `research/qr/decode_qr.py` - 充电桩照片里的二维码解码
+- `research/miniprogram/wxapkg_tool.py` - 电脑版微信小程序包的解密、解包工具（AES-256-CBC + wxid 倒数第二个字节的 XOR）；
+  `wxapkg_pack.py` 反过来打包。小程序的反编译产物、抓来的响应在 `research/data/`（不入库）
+- `research/coordinates/` - 桩坐标的核对：坐标系换算的比对（`check_gcj.py`）、距离公式的比对（`dist_check.py`）、
+  用 OpenStreetMap 和高德的数据核对平台给的桩坐标（`osm_*.py`、`amap_piles.py`、`pairs.py`）、从离线瓦片包拼地图并标出桩的位置
+  （`pos_map.py`、`tiles.py`、`marks.py`）。其中 `check_gcj.py`、`pairs.py`、`dist_check.py` 需要第三方实现，下载方法写在脚本开头
+

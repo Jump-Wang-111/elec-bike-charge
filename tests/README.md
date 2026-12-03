@@ -1,0 +1,66 @@
+# tests/
+
+本机的测试。全部不碰真实服务器、不碰真实的充电平台——除了名字里带 `real_` 的三个脚本，它们是对真实服务器做的端到端测试，
+只在要发布新版本之前手动运行（地址和密钥从本机不入库的 `config/secrets.json` 读）。
+
+## server/ —— 本机的测试用令牌服务
+
+| 文件 | 作用 |
+|---|---|
+| `test_server.py` | 把仓库 `server/` 的令牌服务**原样**摆进系统临时目录的一个"服务器目录"（结构和服务器上的 `/opt/evcharge` 相同），换成测试密钥和测试端口 18734，在本机前台运行。同一个进程里带着一个模拟的充电桩平台（18736）。不替换源码里的任何路径和密钥：源码里本来就没有密钥 |
+| `mock_platform.py` | 模拟的充电桩平台：只实现 App 用到的三个接口，可以按控制文件制造故障，记录收到的每个请求 |
+| `fault_proxy.py` | 夹在模拟器和测试服务之间的转发器（18735 → 18734），按控制文件让请求失败（502/503/504/429、断开、挂着不回、截断、拒绝连接），用来验证 App 的重试规则 |
+
+运行目录是系统临时目录的 `evcharge_test_service/`（`server/` 相当于服务器目录，`app/` 里放测试用的更新包发布，模拟平台的日志和控制文件也在那里）。
+
+```
+python -I tests/server/test_server.py            # 启动（加 --fresh 先清掉运行中产生的数据）; Ctrl+C 停止
+```
+
+模拟器里的 App 把服务器地址设成 `http://10.0.2.2:18734/?key=selftest-key-0123456789`（测试密钥是公开的假密钥）之后，
+它的查询和上传都落在这个服务上。
+
+## app/ —— 模拟器上的测试
+
+先启动模拟器和上面的测试服务（`real_*` 除外），再在项目根目录运行。`drive.py` 是操作 App、读界面文字的公共模块。
+
+| 文件 | 作用 |
+|---|---|
+| `build_apks.py` | 构建"App 内更新"要用的两个安装包（代码相同，只差版本号） |
+| `reset.py` | 重新构建之后，把测试基础包重新装进模拟器，并在测试服务上撤掉旧的发布、重新发布正式包 |
+| `release.py` | 管理测试服务上的"App 更新"发布（用 `server/app_release.py`） |
+| `retry_test.py` | App 1.3.0 的"查询全部经由服务器"和重试规则：用 `fault_proxy.py` 制造各种失败，核对卡片上的文字、重试次数和原因 |
+| `qr_test.py`、`qr_images.py` | 扫码添加充电桩：设备码、插口码、重复添加、平台不认识、不是充电桩的二维码等；测试图片由 `qr_images.py` 生成（链接格式和平台桩上贴的相同），另有一张真实的面板照片（在 `fixtures/`，不入库；没有时这一项写"跳过"） |
+| `regress.py` | 回归：把原有的几项功能各走一遍（首页、全校页、按距离排序、记录位置），并在最终的包上核对崩溃日志 |
+| `collect_fix.py`、`expect_fix.py`、`cmp_sort.py` | 全校页"按距离排序"的核对：读出 App 显示的顺序，和独立计算的结果逐行比对 |
+| `locate.py`、`post.py` | "记录位置"的辅助：在记录页面上点"开始定位"后推模拟位置；不经过 App 直接往测试服务传一条现场记录 |
+| `cut_proxy.py` | App 内更新的下载测试用的断线转发器：在指定字节数后掐断连接、头几次拒绝连接，验证断点续传和重试（单独运行，`--cut`、`--fail-first`） |
+| `gateway_test.py` | 经公网下载服务器上的安装包，量它稳不稳、快不快（发布新版本之前用） |
+| `set_real_relay.py` | 把模拟器里 App 的服务器地址改成真实服务器的公网地址（含密钥），下面三个测试之前运行 |
+| `real_server_test.py` | 对真实服务器的端到端测试（查询、全校名单；只读，不上传） |
+| `real_update_test.py` | 对真实服务器走一遍 App 内更新（装旧版 → 下载 → 安装成新版） |
+| `real_scan_test.py` | 对真实服务器走一遍扫码添加（用的是真实的充电桩面板照片，在 `fixtures/`，不入库） |
+
+## emulator/ —— 操作模拟器的小工具
+
+`emu.py`（截图、列出控件、点击、输入、滑动）、`ui.py`（和 `emu.py` 相同的命令，另加几个）、`mock.py`（往模拟器的模拟定位来源里放一个位置）、
+`home.py` / `school.py` / `home_del.py` / `home_rename.py`（首页和全校页的排序测试、删除、改名）。adb 的位置从 `android/local.properties` 读。
+截图存到 `shots/`（不入库）。
+
+## tools/ —— 部署工具的演练
+
+`tools/sync_server.py` 和 `tools/migrate_layout.py` 生成的服务器脚本，在这里用临时目录和假的命令（`fake_cmds.py`：systemctl、curl、ss、
+journalctl、iptables）真的运行一遍：换入、回滚、各种失败下的自动回滚、不在安全窗口时等待、归档并删除。
+不连服务器、不联网。要以 root 运行（文件的属主要设成 root），所以在 WSL 里跑：
+
+```
+git ls-files server > <临时文件>
+MSYS_NO_PATHCONV=1 wsl -u root python3 tests/tools/rehearse_sync.py   /mnt/<盘>/.../<项目根目录> <临时文件在 WSL 里的路径>
+MSYS_NO_PATHCONV=1 wsl -u root python3 tests/tools/rehearse_migrate.py /mnt/<盘>/.../<项目根目录> <临时文件在 WSL 里的路径>
+```
+
+每次推送时 CI（ubuntu，`sudo`）也会跑这两个演练。改了 `tools/sync_server.py` 之后要跑一遍：本机的语法检查抓不到"做到一半出错"这类问题。
+
+## fixtures/ —— 测试用的样本（不入库）
+
+微信界面的样本截图（`selftest.py` 用）、充电桩面板的照片（`real_scan_test.py` 用）。
