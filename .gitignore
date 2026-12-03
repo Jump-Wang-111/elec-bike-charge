@@ -1,5 +1,5 @@
 # 这个仓库是公开的。Git 保留全部历史, 进了历史的内容以后删不掉, 所以下面这些不入库。
-# 提交之前跑一遍: python -I tools/check_no_secrets.py --staged   (推远程之前不带参数再跑一遍)
+# 提交之前跑一遍: python -I tools/check_public.py --staged   (推远程之前不带参数再跑一遍)
 # (注意: 这个文件里注释必须单独成行, Git 不认行尾注释)
 
 # ---------- 构建产物, 只对本机有意义的东西 ----------
@@ -11,9 +11,8 @@ android/app/build/
 android/build/
 android/.gradle/
 android/.kotlin/
-# 整理之前下载的 Gradle 发行包(构建改用 Wrapper 之后这个目录要删掉)
 android/tools/
-# 本机的 SDK 路径、签名密钥的路径(仓库里有 local.properties.example 模板)
+# 本机的 SDK 路径、签名密钥的路径(仓库里有 android/local.properties.example 模板)
 android/local.properties
 .zcode/
 
@@ -24,7 +23,7 @@ config/secrets.json
 config/notify.json
 # 给朋友配置用的二维码图片, 里面是含密钥的服务器地址(tools/make_setup_qr.py 生成)
 config/朋友配置二维码.png
-# 在本机直接运行服务器端的脚本时, 这几个文件里是实际的值(server/*.example.json 是模板)
+# 在本机直接运行服务器端的脚本时, 这几个文件里是实际的值(server/*.example.json、server/platform.example.json 是模板)
 server/secrets.json
 server/notify.json
 server/platform.json
@@ -50,54 +49,8 @@ server/*.bak-*
 server/*.lock
 
 # ---------- 第三方的原始数据和测试产物: 可以重新获取, 不入库 ----------
-# 反编译的车充安小程序、抓来的网页、OpenStreetMap 和高德的数据、平台查询结果(两份文档的依据)
+# 反编译的车充安小程序、抓来的网页、OpenStreetMap 和高德的数据、平台查询结果(两份文档的依据)、调研时的截图
 research/data/
-# 模拟器测试的截图、照片
-tests/emulator/shots/
+# 测试用的截图和样本: 微信界面的样本截图、充电桩面板的照片
 tests/fixtures/
-
-# ---------- 过渡期: 整理之前留下的旧文件, 清理磁盘之后删除这一段 ----------
-research/deploy_server.py
-research/server_deploy_info.txt
-research/token_pusher.py
-research/token_server.py
-research/token_cache.txt
-research/auth_response.txt
-research/access_response.txt
-research/cookies.txt
-research/hdy_cookies.txt
-research/cj.txt
-research/token_ttl_log.txt
-research/pusher.log
-research/pusher.lock
-research/verify_core.py
-research/inject_renew.py
-research/mprog_log.py
-research/hunt_token3.py
-research/hunt_token4.py
-research/token_tool.py
-research/ttl_experiment.py
-research/mitm/_server_token_store.py
-research/mitm/_vps_hostkey.txt
-research/mitm/*.png
-research/mitm/_notify_secret.json
-server-deploy/
-*.bat
-朋友配置二维码.png
-research/mp/
-research/rt_test/
-research/test_unpack/
-research/images/
-research/common.css
-research/common.js
-research/hdy_login.html
-research/h5_cb.html
-research/wb_response.txt
-research/chargingBike.json
-research/_sort/shots/
-research/_sort/shots_pos/
-research/_sort/osm/
-research/_sort/amap/
-research/_sort/probe_platform.txt
-research/wx_search.png
-research/_emu/shots/
+tests/emulator/shots/
