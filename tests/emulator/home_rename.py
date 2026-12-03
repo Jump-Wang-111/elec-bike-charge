@@ -3,7 +3,7 @@
 import os
 import subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # 项目根目录
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # 项目根目录
 import mock
 import ui
 ADB = mock.ADB

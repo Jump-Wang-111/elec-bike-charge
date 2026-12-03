@@ -10,7 +10,7 @@ import os
 import sys
 import urllib.request
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))     # tests/<子目录> -> 项目根目录
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))     # tests/<子目录> -> 项目根目录
 SERVICE = 'http://127.0.0.1:18734/fixes?key=selftest-key-0123456789'                     # 本机的测试服务
 A, EE = 6378245.0, 0.00669342162296594323
 

@@ -11,8 +11,8 @@ import json, math, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)        # python -I 不会自动加上脚本所在的目录
+ROOT = os.path.dirname(os.path.dirname(HERE))                      # 项目根目录(research/coordinates/ 的上两层)
 AMAP = os.path.join(ROOT, 'research', 'data', 'amap')
-ROOT = os.path.dirname(os.path.dirname(HERE))
 K = 111320.0
 BIT, BFSU = ('way', '30748230'), ('relation', '13045609')     # osm_stats.py 的 AREAS 里的前两个
 

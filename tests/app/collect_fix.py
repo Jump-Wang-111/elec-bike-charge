@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))     # tests/<子目录> -> 项目根目录
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))     # tests/<子目录> -> 项目根目录
 EMU = [sys.executable, '-I', os.path.join(ROOT, 'tests', 'emulator', 'emu.py')]
 
 

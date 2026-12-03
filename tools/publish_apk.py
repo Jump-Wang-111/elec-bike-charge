@@ -25,7 +25,7 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
+ROOT = os.path.dirname(HERE)
 VPS = os.path.join(HERE, 'vps.py')
 PACKAGE = 'com.jumpwang.evcharge'
 # 一直用来签名的那把密钥的证书指纹(调试密钥 androiddebugkey, 备份在项目外的 elec-bike-charge-signing 文件夹)

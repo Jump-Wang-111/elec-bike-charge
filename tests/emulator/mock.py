@@ -6,11 +6,12 @@
 注意: 位置要在 App 登记之后放进去才会送达。App 还没登记时放进去的, 登记时不会补送(2026-11-24 模拟器实测)。
       模拟器重启之后测试来源就没了, 要先 setup(2026-11-25 实测)。Android 15 上 add-test-provider 的选项是
       --powerRequirement <1~3>, 不是旧版的 --powerUsage low|medium|high, 也没有 --accuracy 这个选项(精度跟着每条位置给)"""
+import os
 import subprocess
 import sys
 import time
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tools'))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'tools'))   # tests/<子目录>/ 上三层是项目根目录
 import android_sdk                          # noqa: E402
 ADB = android_sdk.adb()                     # platform-tools 里的 adb, 位置从 android/local.properties 读
 

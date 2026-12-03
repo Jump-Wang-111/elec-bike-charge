@@ -5,7 +5,7 @@
 import io, json, math, os, sqlite3, sys
 from PIL import Image, ImageDraw, ImageFont
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # 项目根目录
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # 项目根目录(research/coordinates/ 的上三层)
 DB = os.path.join(ROOT, 'android', 'app', 'src', 'main', 'assets', 'campus_v2.mbtiles')
 FONT = 'C:/Windows/Fonts/msyh.ttc'
 

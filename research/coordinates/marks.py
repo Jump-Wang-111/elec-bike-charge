@@ -2,7 +2,7 @@
 import os
 import json, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # 项目根目录
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # 项目根目录(research/coordinates/ 的上三层)
 from tiles import render
 d = json.load(open(os.path.join(ROOT, 'server', 'school_piles.json'), encoding='utf-8'))
 z, lat, lng, half = int(sys.argv[1]), float(sys.argv[2]), float(sys.argv[3]), int(sys.argv[4])

@@ -18,7 +18,7 @@ FILES = {'qr_channel.png': 'c=0000000000054473',
          'qr_other.png': None}
 LINK = 'http://wx.99cda.com/cda-wx/wb.do?w=gh_9221e49e6f4a&'
 DIR = os.path.join(tempfile.gettempdir(), 'evcharge_test_service', 'qr')
-REAL_DEFAULT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tests', 'fixtures', 'real_socket_photo.jpg')
+REAL_DEFAULT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'fixtures', 'real_socket_photo.jpg')   # tests/fixtures/
 
 
 def path(name):

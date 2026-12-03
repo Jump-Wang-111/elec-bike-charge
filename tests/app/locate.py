@@ -10,10 +10,10 @@ import subprocess
 import sys
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))     # tests/<子目录> -> 项目根目录
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tools'))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))     # tests/<子目录> -> 项目根目录
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'tools'))   # tests/<子目录>/ 上三层是项目根目录
 import android_sdk                          # noqa: E402
-ADB = android_sdk.adb()                     # platform-tools 里的 adb, 位置从 android/local.properties 读
+ADB = [android_sdk.adb()]                # 命令开头的列表(下面的 run() 用 cmd + list(a) 拼命令); adb 的位置从 android/local.properties 读
 UI = [sys.executable, '-I', os.path.join(ROOT, 'tests', 'emulator', 'ui.py')]
 MOCK = [sys.executable, '-I', os.path.join(ROOT, 'tests', 'emulator', 'mock.py')]
 
