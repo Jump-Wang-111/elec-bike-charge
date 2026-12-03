@@ -1,5 +1,5 @@
-# 这个仓库以后要推到远程, 可能公开。Git 保留全部历史, 进了历史的内容以后删不掉,
-# 所以下面这些从第一次提交起就不入库。提交之前跑一遍: python -I research/tools/check_no_secrets.py
+# 这个仓库是公开的。Git 保留全部历史, 进了历史的内容以后删不掉, 所以下面这些不入库。
+# 提交之前跑一遍: python -I tools/check_no_secrets.py --staged   (推远程之前不带参数再跑一遍)
 # (注意: 这个文件里注释必须单独成行, Git 不认行尾注释)
 
 # ---------- 构建产物, 只对本机有意义的东西 ----------
@@ -11,20 +11,50 @@ android/app/build/
 android/build/
 android/.gradle/
 android/.kotlin/
-# 随项目下载的 Gradle 发行包(145MB), 怎么放见 README
-android/tools/
-# 本机的 SDK 路径
+# 本机的 SDK 路径、签名密钥的路径(仓库里有 local.properties.example 模板)
 android/local.properties
 .zcode/
 
-# ---------- 高德地图瓦片: 不入库 ----------
-# 直接抓取的高德瓦片不符合其使用条款。安装包里带着它(2026-11-25 用户决定), 但它不进版本记录,
-# 这样以后开源时历史记录里没有它。本机构建时它要放在 android/app/src/main/assets/ 里,
-# 用 research/maptiles/build_campus_tiles.py 生成
-*.mbtiles
+# ---------- 密钥、密码、令牌: 永远不入库 ----------
+# 本机工具用的凭据: SSH 的地址/端口/用户名/密码/主机密钥指纹, 令牌服务密钥, 公网中转地址(config/secrets.example.json 是模板)
+config/secrets.json
+# 通知邮箱的账号和密码在本机的一份副本(服务器上的 /opt/evcharge/notify.json 是正本, 仅 root 可读)
+config/notify.json
+# 给朋友配置用的二维码图片, 里面是含密钥的服务器地址(tools/make_setup_qr.py 生成)
+config/朋友配置二维码.png
+# 在本机直接运行服务器端的脚本时, 这几个文件里是实际的值(server/*.example.json 是模板)
+server/secrets.json
+server/notify.json
+server/platform.json
 
-# ---------- 密钥、密码、令牌、cookie: 永远不入库 ----------
-# 服务器地址、root 密码、令牌服务密钥
+# ---------- 高德地图瓦片: 不入库 ----------
+# 直接抓取的高德瓦片不符合其使用条款。安装包里带着它(2026-11-25 用户决定), 但它和生成它的脚本都不进版本记录。
+# 本机构建时它要放在 android/app/src/main/assets/ 里, 用本机不入库的 research/maptiles/build_campus_tiles.py 生成
+*.mbtiles
+research/maptiles/
+
+# ---------- 服务器上才有的东西: 数据、证书、虚拟环境、安装包、备份 ----------
+# 仓库的 server/ 目录和服务器上的 /opt/evcharge/ 一一对应; 下面这些只在服务器上(或本机试运行时)才有
+server/token.json
+server/fixes.json
+server/fixes.lock
+server/data/
+server/app/
+server/piles/
+server/conf/
+server/venv/
+server/backup/
+server/*.bak-*
+server/*.lock
+
+# ---------- 第三方的原始数据和测试产物: 可以重新获取, 不入库 ----------
+# 反编译的车充安小程序、抓来的网页、OpenStreetMap 和高德的数据、平台查询结果(两份文档的依据)
+research/data/
+# 模拟器测试的截图、照片
+tests/emulator/shots/
+tests/fixtures/
+
+# ---------- 过渡期: 整理之前留下的旧文件, 清理磁盘之后删除这一段 ----------
 research/deploy_server.py
 research/server_deploy_info.txt
 research/token_pusher.py
@@ -39,29 +69,18 @@ research/token_ttl_log.txt
 research/pusher.log
 research/pusher.lock
 research/verify_core.py
-# 下面两个里面有 32 位十六进制串, 没有核实是什么
 research/inject_renew.py
 research/mprog_log.py
-# 早期"扫描内存找令牌"阶段的旧脚本(那套做法 2026-11-23 起弃用), 里面写死了微信账号的 openId
 research/hunt_token3.py
 research/hunt_token4.py
 research/token_tool.py
 research/ttl_experiment.py
-# 令牌服务的原始文件, 含密钥
 research/mitm/_server_token_store.py
 research/mitm/_vps_hostkey.txt
-# (push_token.py、verify_capture.py、deploy_devices.sh、deploy_gids.sh 曾经因为写死了密钥而不入库;
-#  2026-11-30 起改成运行时从服务器上的 /opt/evcharge/token_store.py 读, 文件里不再有密钥, 所以入库)
-# 发通知邮件用的邮箱账号和密码(服务器上是 /opt/evcharge/notify.json, 仅 root 可读)
 research/mitm/_notify_secret.json
-# 第一版的部署包(已弃用), 里面有密钥和密码
 server-deploy/
-# 早期在电脑上启动各组件的脚本(已弃用)
 *.bat
-# 给朋友配置用的二维码图片, 里面是含密钥的服务器地址(research/tools/make_setup_qr.py 生成)
 朋友配置二维码.png
-
-# ---------- 第三方的东西: 反编译的小程序、抓来的网页 ----------
 research/mp/
 research/rt_test/
 research/test_unpack/
@@ -72,14 +91,10 @@ research/hdy_login.html
 research/h5_cb.html
 research/wb_response.txt
 research/chargingBike.json
-
-# ---------- 调研的临时产物: 可以重新生成 ----------
 research/_sort/shots/
 research/_sort/shots_pos/
 research/_sort/osm/
 research/_sort/amap/
 research/_sort/probe_platform.txt
 research/wx_search.png
-research/mitm/*.png
-# 模拟器测试的截图
 research/_emu/shots/
