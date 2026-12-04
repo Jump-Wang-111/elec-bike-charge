@@ -158,10 +158,14 @@ def main():
 
     # 4
     s = Platform(); s.rotate_on[500] = B; s.on_rotate = lambda new: None
-    t0 = time.time(); rc, out, reqs, table = run(s)
+    # 量时长用单调时钟: 被测脚本的等待是 time.sleep(), 按单调时钟计。墙钟会被系统往回拨——本机的 WSL 里单调时钟比实际时间快约 5%,
+    # 墙钟每 30 秒左右被往回拨 1.4 秒(2026-12-05 实测), 按墙钟量, 13 秒的等待有时不到 12 秒, 这一项就偶发失败
+    # (2026-11-30 selftest_push.py 里按墙钟写的断言也是这样失败过)
+    t0 = time.monotonic(); rc, out, reqs, table = run(s)
     check(rc == 1 and 'wrote' not in out, '4 新令牌拿不到: 最终失败', 'rc=%d %s' % (rc, last(out)))
     check(reqs == [(0, A), (500, A), (500, A), (500, A)], '4 请求序列(重试 2 次)', str(reqs))
-    check(out.count('重试') >= 2 and time.time() - t0 >= 12, '4 确实等待后重试', '%d 条重试提示, 耗时 %.1fs' % (out.count('重试'), time.time() - t0))
+    check(out.count('重试') >= 2 and time.monotonic() - t0 >= 12, '4 确实等待后重试',
+          '%d 条重试提示, 耗时 %.1fs' % (out.count('重试'), time.monotonic() - t0))
     check(table == OLD_TABLE, '4 旧表原样保留', '')
 
     # 5
