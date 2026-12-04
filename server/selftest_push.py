@@ -24,7 +24,6 @@ KEY = "selftest-key-0123456789"
 TMP = tempfile.mkdtemp(prefix="evcharge_selftest_push_")
 import atexit  # noqa: E402
 import shutil  # noqa: E402
-atexit.register(shutil.rmtree, TMP, True)     # 通过还是中途失败, 退出时都删掉临时目录
 push_token.STATE = os.path.join(TMP, "last_token.json")
 push_token.LOCK = os.path.join(TMP, "last_token.lock")
 push_token.KEY = KEY
@@ -51,6 +50,30 @@ def wait_until(cond, timeout=5.0):
             return True
         time.sleep(0.05)
     return False
+
+
+def _cleanup():
+    """退出时删临时目录(通过还是中途失败都做)。capture.py 的推送线程不会自己停, 退出时它常常还排着重试: 最后一项故意让令牌服务
+    不可用, 留下一个待推送的令牌, 它每 RETRY_SEC 秒试一次, 试的时候往这个目录里写记录。直接删目录会和它撞上——它刚建好
+    last_token.json.tmp、还没改名, 目录里的东西就被删了, 它接着写的那个文件留了下来, 目录也就删不掉(2026-12-05 CI 上抓到过
+    这样的目录, 里面只有 last_token.json.tmp; 本机 WSL 的 /tmp 里以前清出过 17 个同样的目录)。所以先让它没事可做:
+    把它每一轮要做的两件事换成空操作, 叫醒它, 等它报完这一轮(手上没做完的那一轮做完也会报), 之后它只会停在等待上"""
+    cap = sys.modules.get("capture")
+    if cap is not None:
+        done = []
+        cap._say = lambda m: done.append(m)
+        cap._reverify = lambda: None
+        push_token.attempt = lambda: push_token.Result(False, True, "自检结束")
+        cap._wake.set()
+        if not wait_until(lambda: done, 15):     # 手上那一轮最多卡在两个 HTTP 请求上, 各等 push_token.TIMEOUT 秒
+            print("推送线程 15 秒内没有停下来, 临时目录没有删:", TMP, file=sys.stderr)
+            return
+    shutil.rmtree(TMP, True)
+    if os.path.exists(TMP):
+        print("临时目录没有删干净:", TMP, sorted(os.listdir(TMP)), file=sys.stderr)
+
+
+atexit.register(_cleanup)
 
 
 # ---------- 模拟的令牌服务 ----------

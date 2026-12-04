@@ -26,8 +26,9 @@ jobs:
             tail -1 "/tmp/$t.log"
           done
       - name: 自检有没有在 /tmp 里留下东西
-        # 2026-12-04 在本机的 WSL 里清出过 17 个 selftest_push.py 留下的临时目录, 原因没有查明(契约文档第三十一节)。
-        # 这里比的是自检前后 /tmp 里的条目: 多出来了就带着清单判失败, 下一次出现时能拿到现场
+        # 2026-12-04 在本机的 WSL 里清出过 17 个 selftest_push.py 留下的临时目录; 2026-12-05 这一步在 CI 上抓到了现场, 原因查明并修掉:
+        # 自检退出时推送线程还在重试、往临时目录里写记录, 和删目录撞上(契约文档第三十节)。留着这一步, 再出现时能拿到现场
+        # 这里比的是自检前后 /tmp 里的条目: 多出来了就带着清单判失败
         run: |
           ls -A /tmp | sort > /tmp/evcharge_ci_tmp_after.txt
           comm -13 /tmp/evcharge_ci_tmp_before.txt /tmp/evcharge_ci_tmp_after.txt \
