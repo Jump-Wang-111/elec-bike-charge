@@ -11,8 +11,13 @@
   6. 归档并删掉旧的(--finalize): 条件满足时归档(0600、条目数对)之后删掉 /opt/mitm、/usr/local/sbin 的副本、各处的 .bak-*;
      新目录里的东西(数据、密钥、venv、单元文件的链接)原样不动
   7. 归档的条件不满足: 迁移之后定时器还没有触发过续期 / 上一次触发的续期没有成功 —— RESULT=FAILED, 什么都没有删
-不演练的: 重建虚拟环境(要联网装包)、在服务器上跑四个自检(需要 mitm 用户) —— 这两段在迁移时直接在服务器上跑,
-失败时脚本自己把服务器恢复原状。verify_capture.py 在演练里是一个只打印一行字的替身(真的那个会去查平台)。
+  8. 暂存目录里续期服务的单元文件写错了(启动命令还是旧目录): 切换时发现(systemd 读到的启动命令里没有新目录), 自动回滚
+  9. 归档的条件不满足: systemd 读到的续期服务启动命令里没有新目录 / 留下来的脚本里还有写着旧目录的 —— RESULT=FAILED, 什么都没有删
+     (8、9 两项是 2026-12-04 加的: 靠定时器拉起的三个服务平时不运行, 没法靠"重启之后是不是健康"看出来它们用的是不是新路径)
+不演练的: 重建虚拟环境、在服务器上跑四个自检 —— 这两段要联网装包, 演练用假的 venv、假的 mitmdump 顶替; 它们由
+python -I tools/migrate_layout.py --prepare 在服务器上单独执行一遍(不影响服务; 失败时脚本自己清理)。
+2026-12-04 第一次迁移就停在了这两段里的一处笔误上(当时它们没有在任何地方真的执行过), 所以有了 --prepare。
+verify_capture.py 在演练里是一个只打印一行字的替身(真的那个会去查平台)。
 用法(在 Windows 的 Git Bash 里, 项目根目录):
   git ls-files server > <临时文件>
   MSYS_NO_PATHCONV=1 wsl -u root python3 /mnt/<盘>/.../tests/tools/rehearse_migrate.py /mnt/<盘>/.../<项目根目录> <临时文件在 WSL 里的路径>
@@ -94,8 +99,9 @@ entries = [(rel, hashlib.sha256(data).hexdigest(), s.mode_of(rel)) for rel, data
 OLD_UNIT = lambda u: ('[Service]\nExecStart=/usr/bin/python3 %s/%s\n' % (OLD, u)).encode()   # noqa: E731
 
 
-def prepare(age=300, healthy=True, renew_fail=False):
-    """摆成迁移之前(第 1 步已经做完)的服务器"""
+def prepare(age=300, healthy=True, renew_fail=False, staged=None):
+    """摆成迁移之前(第 1 步已经做完)的服务器。staged: 暂存目录里的文件(默认是 STAGED; 造错误情境时换一份)"""
+    staged = STAGED if staged is None else staged
     for d in (W + '/opt', ETC, SBIN):
         shutil.rmtree(d, ignore_errors=True)
     for f in ('healthy', 'bad_listen', 'traceback', 'renew_running', 'renew_fail', 'last_trigger'):
@@ -124,7 +130,7 @@ def prepare(age=300, healthy=True, renew_fail=False):
     write(R + '/piles/incoming/.keep', b'')
     # 第 1 步建好的虚拟环境和上传的暂存文件
     write(R + '/venv/bin/mitmdump', b'#!/bin/bash\necho FAKE new mitmdump\n', 0o755)
-    for rel, data in STAGED.items():
+    for rel, data in staged.items():
         write(R + '/_migrate/files/' + rel, data)
     # 单元文件: 普通文件; 外加两个副本和两个旧备份
     for u in units:
@@ -143,10 +149,11 @@ def run(script, timeout=120):
     return fake_cmds.run(script, ENV, W + '/script.sh', timeout)
 
 
-def switch(**kw):
-    """摆成迁移之前的样子, 再运行切换脚本"""
-    prepare(**kw)
-    return run(switch_text())
+def switch(staged=None, **kw):
+    """摆成迁移之前的样子, 再运行切换脚本。staged 见 prepare"""
+    prepare(staged=staged, **kw)
+    ents = entries if staged is None else [(rel, hashlib.sha256(data).hexdigest(), s.mode_of(rel)) for rel, data in sorted(staged.items())]
+    return run(m.switch_script(NAME, ents, units, old=OLD, etc=ETC, group='root', remote=R, manifest_file=MANIFEST))
 
 
 def switch_text():
@@ -237,6 +244,44 @@ for title, trigger_age, fail in (('定时器还没有触发过续期', 7200, Fal
     rc, out = run(m.finalize_script(units, old=OLD, etc=ETC, sbin=SBIN, remote=R))
     ok(rc != 0 and 'RESULT=FAILED' in out and title in out, '归档的条件不满足(%s): RESULT=FAILED, 原因写对了' % title, out)
     ok(os.path.exists(OLD + '/capture.py') and not [x for x in os.listdir(R + '/backup') if x.endswith('.tar.gz')], '归档的条件不满足(%s): 什么都没有删, 没有归档' % title)
+
+# ---------- 8. 暂存目录里续期服务的单元文件写错了(启动命令还是旧目录): 切换时发现, 自动回滚 ----------
+BAD = dict(STAGED)
+BAD['systemd/evcharge-renew.service'] = STAGED['systemd/evcharge-renew.service'].replace(R.encode(), OLD.encode())
+assert BAD['systemd/evcharge-renew.service'] != STAGED['systemd/evcharge-renew.service']
+rc, out = switch(BAD)
+ok(rc != 0 and 'RESULT=ROLLED_BACK (systemd 读到的 evcharge-renew 的启动命令里没有' in out,
+   '续期服务的单元文件写错: 切换时发现(systemd 读到的启动命令里没有新目录), RESULT=ROLLED_BACK', out)
+ok(units_plain() and content(R + '/token_store.py') == OLD_TOKEN and not os.path.exists(R + '/access_key.py'),
+   '续期服务的单元文件写错: 已回滚到迁移之前')
+
+
+def switched_and_renewed():
+    """切换成功, 再把时间摆成"迁移之后定时器已经触发过一次成功的续期"(归档的条件都满足)"""
+    rc, out = switch()
+    now = int(time.time())
+    write(B + '/switched_at', ('%d\n' % (now - 3600)).encode())
+    open(os.path.join(W, 'last_trigger'), 'w').write(str(now - 1800))
+    return rc, out
+
+
+# ---------- 9. 归档的条件不满足: systemd 读到的启动命令还是旧目录 / 留下来的脚本里写着旧目录 ----------
+switched_and_renewed()
+write(R + '/systemd/evcharge-renew.service', OLD_UNIT('evcharge-renew.py'))       # 链接指向的文件被换成了写着旧目录的
+rc, out = run(m.finalize_script(units, old=OLD, etc=ETC, sbin=SBIN, remote=R))
+ok(rc != 0 and 'RESULT=FAILED systemd 读到的 evcharge-renew 的启动命令里没有' in out, '归档的条件不满足(续期服务的启动命令还是旧目录): RESULT=FAILED', out)
+ok(os.path.exists(OLD + '/capture.py') and not [x for x in os.listdir(R + '/backup') if x.endswith('.tar.gz')],
+   '归档的条件不满足(续期服务的启动命令还是旧目录): 什么都没有删, 没有归档')
+
+switched_and_renewed()
+write(R + '/leftover.sh', ('#!/bin/bash\n# 还引用旧目录: %s/renew.py\n' % OLD).encode())          # 自检以外的、留下来的脚本
+write(R + '/selftest_x.py', ('# 自检里可以提到旧目录: %s\n' % OLD).encode())                     # 自检不拦(有一项检查专门断言源码里没有它)
+write(R + '/README.md', ('# 说明里可以提到旧目录: %s\n' % OLD).encode())
+rc, out = run(m.finalize_script(units, old=OLD, etc=ETC, sbin=SBIN, remote=R))
+ok(rc != 0 and 'RESULT=FAILED' in out and '还写着旧目录' in out and 'leftover.sh' in out and 'selftest_x.py' not in out and 'README.md' not in out,
+   '归档的条件不满足(留下来的脚本里写着旧目录): RESULT=FAILED, 点名的是 leftover.sh(自检和说明不算)', out)
+ok(os.path.exists(OLD + '/capture.py') and not [x for x in os.listdir(R + '/backup') if x.endswith('.tar.gz')],
+   '归档的条件不满足(留下来的脚本里写着旧目录): 什么都没有删, 没有归档')
 
 shutil.rmtree(W, ignore_errors=True)
 print('\n共 %d 项, 没通过 %d 项' % (n, bad))

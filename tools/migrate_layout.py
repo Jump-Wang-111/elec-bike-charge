@@ -9,6 +9,9 @@
 数据、证书、虚拟环境、安装包、备份), 单元文件是 /etc/systemd/system/<名字> -> /opt/evcharge/systemd/<名字> 的链接。
 
 不带参数只核对条件, 不做修改。
+  --prepare    只做第 1 步(上传、重建虚拟环境、在服务器上跑四个自检), 做完把暂存目录和新建的虚拟环境删掉, 服务器恢复原状。
+               第 1 步的两段脚本在演练里是被假的 venv、假的 mitmdump 顶替的, 没法在本机真的执行; 正式迁移之前先用它
+               在服务器上跑一遍(和 --run 的第 1 步是同一段代码, 同样不影响正在运行的服务)
   --run        迁移。分三步, 前一步不通过就停:
     1. 不影响正在运行的服务; 失败时删掉暂存目录和新建的虚拟环境, 服务器恢复原状:
        上传入库的文件到 /opt/evcharge/_migrate/files/, 服务器上核对 SHA-256;
@@ -33,7 +36,8 @@
 退出码: 0 成功; 1 失败(说明见输出); 2 本机的条件不满足, 或切换之后续期那一轮没有成功
 连接中途断开时: 服务器上的脚本会继续跑完(输出在 /tmp/evcharge_<脚本名>.log, 退出码在 .rc), 重连后先看它们, 不要直接重跑
 服务器上的脚本都是这里生成出来的; 旧目录、单元目录、sbin 目录、组名是生成时填进去的参数:
-线上用下面的默认值; tests/tools/rehearse_migrate.py 用临时目录和假的 systemctl 等命令, 在 WSL 里演练切换、回滚、归档三段。
+线上用下面的默认值; tests/tools/rehearse_migrate.py 用临时目录和假的 systemctl 等命令, 在 WSL 里演练切换、回滚、归档三段
+(第 1 步不在演练里: 它要真的装包, 由 --prepare 在服务器上验证)。
 迁移做完、--finalize 之后, 这个文件和 tests/tools/rehearse_migrate.py 从仓库里删掉(一次性工具, 历史里有; 过程记在契约文档第三十节)
 """
 import os
@@ -42,7 +46,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-sys.stdout.reconfigure(encoding='utf-8')
+sys.stdout.reconfigure(encoding='utf-8', line_buffering=True)      # 输出重定向到文件时也一行一行地写: 迁移要跑二十分钟左右, 中途要看进度
 import sync_server as s  # noqa: E402
 
 OLD = '/opt/mitm'                                                   # 旧的脚本目录
@@ -50,6 +54,10 @@ SBIN = '/usr/local/sbin'                                            # 两个脚�
 GROUP = 'mitm'                                                      # secrets.json 的属组: 抓令牌的脚本以 mitm 用户的身份运行, 要能读
 MIRROR = 'https://mirrors.cloud.tencent.com/pypi/simple'            # 2026-11-23 装 mitmproxy 时用的就是这一个包源
 SWITCH = ['token_store', 'evcharge-mitm', 'evcharge-redirect']     # 切换时换了代码和单元文件、要重启并检查的服务
+# 单元文件里启动命令写着服务器目录的全部服务: 切换之后(以及 --finalize 之前)核对 systemd 读到的启动命令就是新目录。
+# 后三个平时不运行、由定时器拉起, 没法靠"重启之后是不是健康"看出来它们用的是不是新路径
+PATH_SERVICES = ['token_store', 'evcharge-mitm', 'evcharge-redirect', 'evcharge-renew', 'evcharge-devices',
+                 'evcharge-wechat-keepalive']
 READ_KEY = """K=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["token_key"])' "$R/secrets.json" 2>/dev/null)"""
 
 
@@ -108,8 +116,10 @@ fi
 rm -f /tmp/evcharge_freeze.txt /tmp/evcharge_req.txt /tmp/evcharge_diff.txt
 "$V/bin/mitmdump" --version | head -2
 "$V/bin/mitmdump" --version | grep -q 'Mitmproxy: 10.4.2' || die "mitmdump 的版本不是 10.4.2"
-"$V/bin/python" -c 'import mitmproxy, mitmproxy_rs, cryptography, OpenSSL; print("-- import 正常, mitmproxy", mitmproxy.__version__)' \
-  || die "venv 里 import mitmproxy 不成功"
+# 导入的是 capture.py 用到的那几个名字(2026-12-04 第一次在服务器上运行时, 这里写的是打印 mitmproxy.__version__,
+# mitmproxy 没有这个属性, 虚拟环境本身是好的却按失败处理了; 版本号上面已经用 mitmdump --version 核对过)
+"$V/bin/python" -c 'from mitmproxy import ctx, http; import mitmproxy_rs, cryptography, OpenSSL; print("-- import 正常: mitmproxy.ctx、mitmproxy.http(capture.py 用到的), mitmproxy_rs, cryptography, OpenSSL")' \
+  || die "venv 里 import 不成功"
 n=$(grep -rIl -F '@OLD@' "$V" 2>/dev/null | wc -l)
 echo "-- venv 里含 @OLD@ 字样的文本文件: $n 个(应当是 0)"
 [ "$n" = 0 ] || { grep -rIl -F '@OLD@' "$V" | head -5; die "新的虚拟环境里还有旧目录的字样"; }
@@ -130,7 +140,8 @@ cd "$F" || die "暂存目录不在了"
 for t in selftest_token_store.py selftest_push.py selftest_renew.py selftest_fetch_devices.py; do
   L=/tmp/evcharge_selftest_$t.log
   python3 -I "$F/$t" > "$L" 2>&1; rc=$?
-  echo "== $t: 退出码 $rc; 通过 $(grep -c '^ok ' "$L") 项; 失败 $(grep -c '^FAIL' "$L") 项; 最后一行: $(tail -1 "$L" | cut -c1-160)"
+  # 四个自检每一项的结果行: 三个打印 "PASS 名字"/"FAIL 名字", selftest_push 打印 "ok 序号 名字"; 最后的摘要行(FAILED_CASES 0)不算
+  echo "== $t: 退出码 $rc; 通过 $(grep -c -E '^(PASS|ok) ' "$L") 项; 失败 $(grep -c -E '^FAIL ' "$L") 项; 最后一行: $(tail -1 "$L" | cut -c1-160)"
   [ "$rc" = 0 ] || { grep -v '^ok ' "$L" | tail -25; rm -f "$L"; die "自检 $t 没有通过(已删掉暂存目录和新建的虚拟环境, 服务器恢复原状)"; }
   rm -f "$L"
 done
@@ -234,6 +245,9 @@ for u in @UNITS@; do rm -f "$ETC/$u" && ln -s "$R/systemd/$u" "$ETC/$u"; done
 systemctl daemon-reload
 for u in @SERVICES@; do systemctl show "$u" -p ExecStart --no-pager | grep -q "$R/" || fail "systemd 读到的 $u 的启动命令里没有 $R"; done
 echo "   单元文件已换成链接"
+# 启动命令里写着服务器目录的那几个服务: systemd 现在读到的必须已经是新目录。前三个刚重启过; 后三个平时不运行、由定时器拉起,
+# --finalize 会删掉旧目录, 所以这里就要确认 systemd 重新读取之后它们用的也是新路径(不是的话回滚, 不带着隐患往下走)
+for u in @PATH_SERVICES@; do systemctl show "$u" -p ExecStart --no-pager | grep -q "$R/" || fail "systemd 读到的 $u 的启动命令里没有 $R"; done
 # ---- 7. 重启并检查 ----
 restart_and_check
 # ---- 8. 核对 ----
@@ -258,6 +272,7 @@ fi
 echo "RESULT=OK"
 """, {'OLD': old, 'REMOTE': remote, 'ETC': etc, 'GROUP': group, 'NAME': name, 'PRELUDE': s.PRELUDE, 'READ_KEY': READ_KEY,
        'SERVICES': ' '.join(SWITCH), 'ALL_SERVICES': ' '.join(s.SERVICES), 'UNITS': ' '.join(units),
+       'PATH_SERVICES': ' '.join(PATH_SERVICES),
        'ROLLBACK': rollback_script(name, units, old, etc, remote),
        'MANIFEST': s.manifest_block(entries, {e[0]: 'U' for e in entries}, manifest_file),
        'INSTALL_PY': s.fill(s.INSTALL_PY, {'REMOTE': remote, 'STAGING': '_migrate/files', 'NAME': name, 'MANIFEST_FILE': manifest_file}),
@@ -277,6 +292,7 @@ B=$(ls -d "$R"/backup/migrate-* | sort | tail -1)
 @PRELUDE@
 healthy || die "令牌服务现在不健康"
 for u in @UNITS@; do [ "$(readlink -f "$ETC/$u")" = "$R/systemd/$u" ] || die "$ETC/$u 不是指向 $R/systemd/ 的链接"; done
+for u in @PATH_SERVICES@; do systemctl show "$u" -p ExecStart --no-pager | grep -q "$R/" || die "systemd 读到的 $u 的启动命令里没有 $R(删掉 $OLD 之后它每次运行都会出错)"; done
 [ -d "$OLD" ] || die "$OLD 已经不在了(是不是已经 finalize 过了)"
 SW=$(cat "$B/switched_at")
 LT=$(systemctl show evcharge-renew.timer -p LastTriggerUSec --value)
@@ -295,6 +311,30 @@ items = ([OLD] + sorted(glob.glob(SBIN + '/evcharge-*'))
          + sorted(glob.glob(ETC + '/evcharge-*.bak-*')) + sorted(glob.glob(ETC + '/token_store.service.bak-*'))
          + sorted(glob.glob(R + '/*.bak-*')) + [R + '/_migrate'])
 items = [p for p in items if os.path.lexists(p)]
+
+# 删之前先查: 留下来的、会被运行或者被读到的文件里不能有还写着旧目录的(有 1 个, 删掉旧目录之后它才会坏, 那时就晚了)。
+# 查的范围: 服务器目录和它的 systemd/、单元目录、sbin 目录里的脚本、单元文件、配置(.py .sh .service .timer .json),
+# 不包括这次要归档删除的那些(它们当然写着旧目录), 也不包括自检(selftest_*.py 里有一项检查专门断言源码里没有旧目录的字样)和说明、模板
+# (2026-12-04 加: 之前这一条只是删完之后打印一个数字, 不拦)
+left = []
+for d in (R, R + '/systemd', ETC, SBIN):
+    for n in sorted(os.listdir(d)):
+        p = os.path.join(d, n)
+        if p in items or not os.path.isfile(p):
+            continue
+        if not n.endswith(('.py', '.sh', '.service', '.timer', '.json')) or n.startswith('selftest'):
+            continue
+        try:
+            if OLD.encode() in open(p, 'rb').read():
+                left.append(p)
+        except OSError:
+            pass
+if left:
+    print('STOP: 这些要留下来的文件里还写着旧目录 %s, 删掉它之后会出错; 什么都没有做:' % OLD)
+    for p in left:
+        print('   ', p)
+    sys.exit(1)
+print('留下来的脚本、单元文件、配置里写着旧目录的: 0 个')
 
 
 def count(p):                                # 归档里的条目数: 每个文件、链接、目录各算一条
@@ -339,7 +379,7 @@ echo "== $ETC、$SBIN、$R(不含 venv 和 backup)里还引用 $OLD 的文本文
 for u in @ALL_SERVICES@; do printf '   %-28s %s\n' "$u" "$(systemctl is-active $u)"; done
 echo "RESULT=OK"
 """, {'OLD': old, 'REMOTE': remote, 'ETC': etc, 'SBIN': sbin, 'PRELUDE': s.PRELUDE, 'UNITS': ' '.join(units),
-       'ALL_SERVICES': ' '.join(s.SERVICES)})
+       'ALL_SERVICES': ' '.join(s.SERVICES), 'PATH_SERVICES': ' '.join(PATH_SERVICES)})
 
 
 def run_step(title, name, script, expect_result=True):
@@ -356,13 +396,16 @@ def result_of(out):
     return results[-1] if results else ''
 
 
-def migrate(entries, units):
-    name = 'migrate-' + time.strftime('%Y%m%d-%H%M%S')
-    rollback_cmd = 'python -I tools/vps.py run "bash %s/backup/%s/rollback.sh"' % (s.REMOTE, name)
+def no_leftovers():
+    """/opt/evcharge 里不能有迁移才会建的东西(上次没有做完, 或者回滚过)"""
     rc, out = s.vps('run', 'for p in secrets.json data conf systemd backup/migrate-*; do [ -e %s/$p ] && echo "已经有了: $p"; done; true' % s.REMOTE)
     if '已经有了' in out:
         raise s.Stop('/opt/evcharge 里已经有迁移才会建的东西(上次没有做完, 或者回滚过):\n%s\n'
                      '看清楚是什么留下的, 处理掉之后再迁移(脚本不替你删)' % out.strip())
+
+
+def step1(entries):
+    """第 1 步(不影响正在运行的服务): 上传、重建虚拟环境、在暂存目录里跑四个自检。失败时服务器上的脚本自己清理, 服务器恢复原状"""
     print('== 第 1 步(不影响正在运行的服务)')
     s.vps('run', 'rm -rf %s/_migrate %s/venv' % (s.REMOTE, s.REMOTE))       # 上一次在第 1 步失败时留下的; 这时还没有服务用它们
     print('-- 上传 %d 个文件到 %s/_migrate/files' % (len(entries), s.REMOTE))
@@ -380,6 +423,27 @@ def migrate(entries, units):
         raise s.Stop('自检没有全部通过(见上面的输出)。%s' % (
             '脚本已删掉暂存目录和新建的虚拟环境, 服务器恢复原状' if result_of(out).startswith('RESULT=FAILED') else
             '输出里没有 RESULT: 连接可能断了, 重连后先看 /tmp/evcharge_migrate_selftest_*.sh.log 和 .rc'))
+
+
+def prepare(entries):
+    """--prepare: 只做第 1 步, 做完把暂存目录和新建的虚拟环境删掉, 服务器恢复原状。
+    用意: 第 1 步的两段脚本(重建虚拟环境、跑自检)在演练里是被假的 venv、假的 mitmdump 顶替的, 没有真的执行过;
+    2026-12-04 第一次迁移就停在了其中一处笔误上(mitmproxy.__version__)。正式迁移之前先用它在服务器上真跑一遍, 和 --run 走的是同一段代码"""
+    no_leftovers()
+    step1(entries)
+    rc, out = s.vps('run', 'rm -rf %s/_migrate %s/venv; for p in _migrate venv; do [ -e %s/$p ] && echo "还在: $p"; done; true'
+                    % (s.REMOTE, s.REMOTE, s.REMOTE))
+    if '还在' in out:
+        raise s.Stop('第 1 步做完了, 但暂存目录和新建的虚拟环境没有删干净(它们不影响正在运行的服务; 看清楚之后再处理):\n' + out.strip())
+    print('== 第 1 步在服务器上通过了(上传、重建虚拟环境、四个自检)。暂存目录和新建的虚拟环境已删掉, 服务器恢复原状。\n'
+          '   正式迁移(python -I tools/migrate_layout.py --run)时会用同一段代码重新做一遍第 1 步, 然后切换')
+
+
+def migrate(entries, units):
+    no_leftovers()
+    step1(entries)
+    name = 'migrate-' + time.strftime('%Y%m%d-%H%M%S')
+    rollback_cmd = 'python -I tools/vps.py run "bash %s/backup/%s/rollback.sh"' % (s.REMOTE, name)
     print('== 第 2 步: 切换(在安全窗口里, 最多等 15 分钟)')
     rc, out = run_step('切换', 'migrate_switch', switch_script(name, entries, units))
     r = result_of(out)
@@ -412,7 +476,7 @@ def finalize(entries, units):
 
 def main():
     mode = sys.argv[1:]
-    if mode not in ([], ['--run'], ['--finalize']):
+    if mode not in ([], ['--prepare'], ['--run'], ['--finalize']):
         print(__doc__)
         sys.exit(2)
     try:
@@ -435,10 +499,13 @@ def main():
             else:
                 print('结论: 单元文件的状态既不是"迁移之前"也不是"迁移之后", 要看上面的输出')
             sys.exit(0)
-        if mode == ['--run']:
+        if mode in (['--run'], ['--prepare']):
             if len(plain) != len(units):
                 raise s.Stop('%d 个单元文件里只有 %d 个是普通文件: 不是迁移之前的状态, 不迁移' % (len(units), len(plain)))
-            migrate(entries, units)
+            if mode == ['--prepare']:
+                prepare(entries)
+            else:
+                migrate(entries, units)
         else:
             if res['bad_links']:
                 raise s.Stop('单元文件还不都是指向 /opt/evcharge/systemd/ 的链接, 还没有迁移')
