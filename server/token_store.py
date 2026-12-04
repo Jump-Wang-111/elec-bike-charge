@@ -65,9 +65,16 @@ def load():
 
 
 def save():
+    """把令牌写进状态文件。里面是平台当前的令牌, 只有运行本服务的用户(root)该读得到: 权限固定为 0600
+    (2026-12-04 起; 之前新建出来的文件是 0644, 服务器上的其他用户也读得到。别的脚本不读这个文件, 它们读 data/last_token.json)"""
     try:
         os.makedirs(os.path.dirname(STATE), exist_ok=True)
-        with open(STATE, "w", encoding="utf-8") as f:
+        # 新建时就按 0600 建(不受进程 umask 的影响); 文件已经存在时 os.open 不改它的权限, 所以每次都再设一遍
+        # (线上那份原来是 0644, 下一次写入之后就变成 0600)。Windows 上没有 fchmod(本机跑自检), 那里也不看权限
+        fd = os.open(STATE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(_state, f)
     except Exception:
         pass

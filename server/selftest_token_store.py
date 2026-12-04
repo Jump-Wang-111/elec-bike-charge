@@ -31,6 +31,7 @@ import random
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -358,6 +359,11 @@ def main():
 
             c, b = http('POST', base + '/update' + k, json.dumps({'openId': 'oX', 'authorization': 't='}).encode())
             check(c == 200 and json.loads(b)['ok'], 'POST /update 原有功能', str(c))
+            if os.name == 'posix':      # 状态文件里是平台的令牌, 令牌服务以 root 运行: 别的用户不该读得到(2026-12-04 起固定 0600)
+                m_state = stat.S_IMODE(os.stat(state_file).st_mode)
+                check(m_state == 0o600, '新建的状态文件 token.json 是 0600', oct(m_state))
+            else:
+                check(True, '(Windows 上没有文件权限位: 不核对 token.json 的 0600)', '')
             c, b = http('GET', base + '/token' + k); o = json.loads(b)
             check(c == 200 and o['ok'] and o['authorization'] == 't=' and o['openId'] == 'oX', 'GET /token 原有功能', str(c))
             c, b = http('GET', base + '/token'); check(c == 403, '/token 无密钥', str(c))
@@ -1011,6 +1017,12 @@ def main():
         check(results == [200] * 5 and len(mock.calls) == 1, '代理: 5 个请求同时问概况, 平台只被问了一次, 5 个都拿到回答', str(results))
 
         # ---- 代理接口: 服务器自己的问题 ----
+        if os.name == 'posix':
+            # 线上原有的状态文件是 0644(2026-12-04 之前写出来的): 下一次写入之后要变成 0600
+            os.chmod(state_file, 0o644)
+            http('POST', base + '/update?key=' + KEY, json.dumps({'openId': 'o1', 'authorization': 'a3'}).encode())
+            m_state = stat.S_IMODE(os.stat(state_file).st_mode)
+            check(m_state == 0o600, '已有的状态文件是 0644: 下一次写入之后变成 0600', oct(m_state))
         os.remove(state_file)          # 新实例启动时会从状态文件读回令牌; 这次要的是"还没有令牌", 先删掉它
         base = restart2('代理: 换一个新实例(令牌服务里还没有令牌)', {'EV_PLATFORM_CONF': conf})
         PCk = base + '/platform/chargingBike.do' + k
