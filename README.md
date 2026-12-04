@@ -160,7 +160,7 @@ python -I server/selftest_renew.py            续期控制器的自检（69 项�
 python -I server/selftest_fetch_devices.py    位置表拉取的自检（19 项）
 python -I server/selftest_push.py             推送令牌的自检（只能在 Linux 上运行）
 python -I tests/server/test_server.py         本机的测试用令牌服务 + 模拟平台，给模拟器里的 App 用
-python -I tools/check_paths.py                核对脚本里"按自己所在位置算出来"的路径都存在（挪动了目录之后跑；CI 也跑）
+python -I tools/check_paths.py                核对脚本里"按自己所在位置算出来"的路径（挪动了目录之后跑；CI 也跑；密钥、瓦片包这类不入库的文件找不到时只列出来，不算问题）
 ```
 
 模拟器上的全套测试在 `tests/app/`，说明见 [tests/README.md](tests/README.md)。

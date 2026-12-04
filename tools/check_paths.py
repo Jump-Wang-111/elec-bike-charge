@@ -13,9 +13,16 @@ grep 搜旧路径搜不到这种错误。改了目录结构、或者挪动了脚
     名字叫 ROOT 的变量, 值必须就是项目根目录(2026-12-03 有 9 个文件的 ROOT 少算或多算了一层, 其中 publish_apk.py 会在下次发布时出错)
     以读的方式 open() 的文件, 路径是"已知名字和字符串拼出来的"那些, 必须存在
     用到了常用标准库模块的名字(os、sys、re、subprocess……), 就必须有对应的 import
-运行时才生成的目录、本机才有的测试样本、服务器上才有的数据列在 ALLOW_MISSING 里, 不算错。
+一个算出来的路径不存在时分两种:
+    被 .gitignore 的规则挡着的(密钥、地图瓦片包、本机的研究数据、构建产物、服务器上才有的数据): 入库的内容里本来就没有它,
+        在只含入库内容的克隆里(CI、别人的新克隆)核对不了, 单独列出来, 不算问题
+    别的: 算问题(路径写错了, 或者这个文件该入库却没有入库)
+查不出来的: 在不入库的目录里面只把文件名写错、目录层数没有错的, 还有写在不带目录的忽略规则(*.mbtiles、*.apk)范围里的路径——
+这些文件只在本机才有, 这里只看得到"它被忽略规则挡着"。目录层数写错的查得出来: 忽略名单里带目录的规则, 多一层少一层都对不上。
+(2026-12-05 之前这里是一份手写的"允许不存在"名单, 照着本机的情况写的; 第一次 CI 在只含入库内容的克隆里报了 11 处
+只在本机才有的文件, 所以改成按忽略规则判断。)
 用法(在项目根目录): python -I tools/check_paths.py       CI 每次推送也跑
-退出码: 0 全部对; 1 有不对的
+退出码: 0 没有问题; 1 有问题
 """
 import ast
 import io
@@ -27,9 +34,6 @@ import sys
 sys.stdout.reconfigure(encoding='utf-8')
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIRS = ('tests', 'tools', 'research', 'server')
-# 这些路径入库的文件里没有, 所以允许不存在: 运行时才建的目录; 本机才有的测试样本(被忽略名单挡在仓库之外); 服务器上才有的数据
-ALLOW_MISSING = {'android/app/build/test_apks', 'tests/emulator/shots', 'tests/fixtures', 'tests/fixtures/real_socket_photo.jpg',
-                 'server/data', 'server/data/last_token.json', 'server/app', 'server/app/release.json'}
 ASSIGN = re.compile(r"^\s*([A-Z][A-Z0-9_]*)\s*=\s*(.+?)\s*(?:#.*)?$")
 INSERT = re.compile(r"^\s*sys\.path\.insert\(\s*0\s*,\s*(.+?)\s*\)\s*(?:#.*)?$")
 IMPORT = re.compile(r"^\s*(?:import|from)\s+([A-Za-z_][A-Za-z0-9_]*)", re.M)
@@ -57,6 +61,32 @@ def rel(val):
     return os.path.relpath(val, ROOT).replace(os.sep, '/') if os.path.isabs(val) and val.lower().startswith(ROOT.replace('\\', '/').lower()) else val
 
 
+def unverifiable(val):
+    """路径不存在时它算哪一种: 在仓库里、又会被入库的 .gitignore 挡着 -> 只含入库内容的克隆里没有它, 核对不了(True); 别的 -> 算问题(False)
+    只按入库的 .gitignore 判断, 本机和 CI 的结论才一样: 全局的忽略文件不参与(core.excludesFile 指向空设备),
+    .git/info/exclude 里不能有规则(main 里核对)。路径不存在时 git 不知道它是文件还是目录, 而带结尾斜杠的规则只匹配目录
+    (tests/fixtures/ 就是这样): 两种写法各问一次"""
+    if not os.path.normcase(os.path.normpath(val)).startswith(os.path.normcase(os.path.normpath(ROOT)) + os.sep):
+        return False                                             # 不在仓库里: 没有忽略规则挡着它
+    r = os.path.relpath(val, ROOT).replace(os.sep, '/')
+    for p in (r, r + '/'):
+        g = subprocess.run(['git', '-c', 'core.excludesFile=' + os.devnull, 'check-ignore', '-q', '--', p], cwd=ROOT, capture_output=True)
+        if g.returncode == 0:
+            return True
+        if g.returncode != 1:
+            raise RuntimeError('git check-ignore %s 失败(退出码 %d): %s' % (p, g.returncode, g.stderr.decode('utf-8', 'replace')[-200:]))
+    return False
+
+
+def local_exclude_rules():
+    """本仓库的 .git/info/exclude 里生效的规则(只在本机生效, 不随仓库走)"""
+    g = subprocess.run(['git', 'rev-parse', '--absolute-git-dir'], cwd=ROOT, capture_output=True, check=True).stdout.decode('utf-8').strip()
+    p = os.path.join(g, 'info', 'exclude')
+    if not os.path.isfile(p):
+        return []
+    return [l.strip() for l in open(p, encoding='utf-8').read().splitlines() if l.strip() and not l.strip().startswith('#')]
+
+
 def missing_imports(src):
     """用到了 STDLIB 里的模块名、却没有 import 也没有在别处绑定它的"""
     bound = set()
@@ -81,12 +111,13 @@ def missing_imports(src):
 
 
 def check(path):
-    """返回这个文件里的问题列表"""
+    """返回 (这个文件里的问题列表, 核对不了的路径列表); 后者每项是 (路径, 说明)"""
     relpath = os.path.relpath(path, ROOT).replace(os.sep, '/')
     src = io.open(path, encoding='utf-8').read()
     ns = {'__file__': path}
     need = [m for m in dict.fromkeys(IMPORT.findall(src)) if m in MODULES]
     out = ['%s: 用了 %s 却没有 import' % (relpath, m) for m in missing_imports(src)]
+    skipped = []
     for line in src.splitlines():
         m = INSERT.match(line)
         if m and safe(m.group(1), ns):
@@ -113,16 +144,20 @@ def check(path):
             if m.group(1) == 'ROOT' and isinstance(val, str) and os.path.normcase(os.path.normpath(val)) != os.path.normcase(ROOT):
                 out.append('%s: %s = %s  ->  %s 不是项目根目录(2026-12-03 搬家后 expect_fix.py 就是这样错的)' % (
                     relpath, m.group(1), m.group(2).replace('os.path.', '')[:70], rel(val)))
-            if 'join' in m.group(2) and isinstance(val, str) and not os.path.exists(val) and rel(val) not in ALLOW_MISSING:
-                out.append('%s: %s = %s  ->  %s 不存在' % (relpath, m.group(1), m.group(2).replace('os.path.', '')[:70], rel(val)))
-    out += read_opens(src, ns, relpath)
-    return out
+            if 'join' in m.group(2) and isinstance(val, str) and not os.path.exists(val):
+                where = '%s: %s = %s  ->  %s' % (relpath, m.group(1), m.group(2).replace('os.path.', '')[:70], rel(val))
+                if unverifiable(val):
+                    skipped.append((rel(val), where + ' 不入库, 这里核对不了'))
+                else:
+                    out.append(where + ' 不存在')
+    more, more_skipped = read_opens(src, ns, relpath)
+    return out + more, skipped + more_skipped
 
 
 def read_opens(src, ns, relpath):
     """以读的方式 open() 的文件里, 路径是"已知名字和字符串用 os.path.join 拼出来的"那些: 文件必须存在
-    (写成什么模式看不出来的一律当读; 路径里有本文件里别的变量、函数调用的不核对)"""
-    out = []
+    (写成什么模式看不出来的一律当读; 路径里有本文件里别的变量、函数调用的不核对)。返回 (问题列表, 核对不了的路径列表)"""
+    out, skipped = [], []
     try:
         tree = ast.parse(src)
     except SyntaxError:
@@ -141,21 +176,33 @@ def read_opens(src, ns, relpath):
             val = eval(expr, {'os': os}, dict(ns))                  # noqa: S307  表达式已限定成只有路径函数和字符串
         except Exception:
             continue
-        if isinstance(val, str) and not os.path.exists(val) and rel(val) not in ALLOW_MISSING:
-            out.append('%s: 第 %d 行读 %s, 但它不存在' % (relpath, n.lineno, rel(val)))
-    return out
+        if isinstance(val, str) and not os.path.exists(val):
+            if unverifiable(val):
+                skipped.append((rel(val), '%s: 第 %d 行读 %s: 不入库的文件, 这里核对不了' % (relpath, n.lineno, rel(val))))
+            else:
+                out.append('%s: 第 %d 行读 %s, 但它不存在' % (relpath, n.lineno, rel(val)))
+    return out, skipped
 
 
 def main():
     # 只核对入库的文件(和 CI 里的情况一样; 本机不入库的脚本不在检查范围里)
     out = subprocess.run(['git', 'ls-files', '-z', '--', *DIRS], capture_output=True, cwd=ROOT, check=True).stdout
     files = [f for f in out.decode('utf-8').split('\0') if f.endswith('.py')]
-    problems = []
+    problems, skipped = [], []
+    rules = local_exclude_rules()
+    if rules:
+        problems.append('本仓库的 .git/info/exclude 里有 %d 条只在本机生效的忽略规则(%s), 会让"被不被挡着"的判断和 CI 不一样; '
+                        '挪到全局的忽略文件里, 或者写进 .gitignore' % (len(rules), '; '.join(rules[:3])))
     for f in sorted(files):
-        problems += check(os.path.join(ROOT, f))
+        a, b = check(os.path.join(ROOT, f))
+        problems += a
+        skipped += b
     for p in problems:
         print('!! ' + p)
-    print('核对了 %s 下入库的 %d 个脚本; 问题 %d 处' % ('、'.join(DIRS), len(files), len(problems)))
+    for _, s in sorted(skipped):
+        print('-- ' + s)
+    print('核对了 %s 下入库的 %d 个脚本; 问题 %d 处; 不入库、在这里核对不了的路径 %d 处' % (
+        '、'.join(DIRS), len(files), len(problems), len({p for p, _ in skipped})))
     sys.exit(1 if problems else 0)
 
 
