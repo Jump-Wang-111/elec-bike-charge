@@ -1,4 +1,4 @@
-"""演练用的假命令: systemctl、curl、ss、journalctl、iptables。rehearse_sync.py、rehearse_migrate.py 把它们放在 PATH 的最前面,
+"""演练用的假命令: systemctl、curl、ss、journalctl、iptables。rehearse_sync.py 把它们放在 PATH 的最前面,
 它们只打印脚本想看到的回答, 并把被调用的命令记进 calls.log。行为由工作目录里的几个空文件控制(都没有时: 一切正常、健康):
   healthy        有它: 假的令牌服务健康(curl 的 ping、token 都成功); 没有它: 令牌服务不健康
   bad_listen     有它: 假的 ss 报 8080 监听在 0.0.0.0

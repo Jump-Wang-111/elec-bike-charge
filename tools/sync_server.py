@@ -28,7 +28,6 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-sys.path.insert(0, HERE)                     # -I 模式下脚本所在的目录不在 sys.path 里; migrate_layout.py 从这里导入下面的函数
 sys.stdout.reconfigure(encoding='utf-8', line_buffering=True)      # 输出重定向到文件时也一行一行地写: 等安全窗口要十几分钟, 中途要看进度
 
 REMOTE = '/opt/evcharge'                     # 服务器上的目录, 对应仓库的 server/
@@ -510,12 +509,13 @@ def main():
             print('结论: 一致, 没有要做的')
             sys.exit(0)
         if not sys.argv[1:]:
-            print('结论: 不一致。只核对了, 没有改动; 加 --run 才同步(单元文件的链接不在这里做, 是迁移脚本做的事)')
+            print('结论: 不一致。只核对了, 没有改动; 加 --run 才同步(单元文件的链接这里不改动: 它们是 2026-12-04 迁移目录时建好的)')
             sys.exit(1)
         # --run
         if res['bad_links']:
-            raise Stop('服务器还没有迁移到新的目录布局(%d 个单元文件不是指向 %s/systemd/ 的链接), 这时同步会把新文件装进一个还没准备好的目录。'
-                       '先运行 python -I tools/migrate_layout.py' % (len(res['bad_links']), REMOTE))
+            raise Stop('服务器上有 %d 个单元文件不是指向 %s/systemd/ 的链接。服务器在 2026-12-04 已经迁移到新的目录布局, 这是不正常的状态'
+                       '(有人改过 /etc/systemd/system 里的单元文件?), 这时同步会把新文件装进一个对不上的布局里, 所以不同步。'
+                       '先查清是哪一步改动了它们' % (len(res['bad_links']), REMOTE))
         name = 'sync-' + time.strftime('%Y%m%d-%H%M%S')
         todo = [e for e in entries if e[0] in set(res['changed']) | {r for r, _ in res['meta']}]
         actions = {r: 'U' for r in res['changed']}

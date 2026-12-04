@@ -63,5 +63,3 @@ jobs:
         run: |
           git ls-files server > /tmp/server_files.txt
           sudo python3 tests/tools/rehearse_sync.py "$PWD" /tmp/server_files.txt
-      - name: 服务器目录迁移（切换、回滚、归档）
-        run: sudo python3 tests/tools/rehearse_migrate.py "$PWD" /tmp/server_files.txt

@@ -51,17 +51,18 @@ python -I tests/server/test_server.py            # 启动（加 --fresh 先清�
 
 ## tools/ —— 部署工具的演练
 
-`tools/sync_server.py` 和 `tools/migrate_layout.py` 生成的服务器脚本，在这里用临时目录和假的命令（`fake_cmds.py`：systemctl、curl、ss、
-journalctl、iptables）真的运行一遍：换入、回滚、各种失败下的自动回滚、不在安全窗口时等待、归档并删除。
+`tools/sync_server.py` 生成的服务器脚本，在这里用临时目录和假的命令（`fake_cmds.py`：systemctl、curl、ss、journalctl、iptables）
+真的运行一遍：换入、回滚、各种失败下的自动回滚、不在安全窗口时等待。
 不连服务器、不联网。要以 root 运行（文件的属主要设成 root），所以在 WSL 里跑：
 
 ```
 git ls-files server > <临时文件>
 MSYS_NO_PATHCONV=1 wsl -u root python3 tests/tools/rehearse_sync.py   /mnt/<盘>/.../<项目根目录> <临时文件在 WSL 里的路径>
-MSYS_NO_PATHCONV=1 wsl -u root python3 tests/tools/rehearse_migrate.py /mnt/<盘>/.../<项目根目录> <临时文件在 WSL 里的路径>
 ```
 
-每次推送时 CI（ubuntu，`sudo`）也会跑这两个演练。改了 `tools/sync_server.py` 之后要跑一遍：本机的语法检查抓不到"做到一半出错"这类问题。
+每次推送时 CI（ubuntu，`sudo`）也会跑这个演练。改了 `tools/sync_server.py` 之后要跑一遍：本机的语法检查抓不到"做到一半出错"这类问题。
+把服务器目录迁移到新布局用的一次性工具（`tools/migrate_layout.py` 和它的演练 `rehearse_migrate.py`），在迁移和收尾都做完之后，
+于 2026-12-04 从仓库里删掉了；过程记在契约文档第三十节，文件在 Git 历史里。
 
 ## fixtures/ —— 测试用的样本（不入库）
 
