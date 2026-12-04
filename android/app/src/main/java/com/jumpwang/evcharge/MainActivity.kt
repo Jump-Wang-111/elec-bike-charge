@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -286,23 +287,52 @@ fun App() {
         }
     }
 
+    /** 系统有没有记着"用户拒绝过定位权限"(shouldShowRequestPermissionRationale)。页面不是 Activity 时按"没有记"算 */
+    fun systemRecordedDenial(): Boolean {
+        val activity = context as? Activity ?: return false
+        return ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_COARSE_LOCATION)
+    }
+
     /** 没有位置权限就向系统申请一次。返回 null 表示有权限; 否则返回原因(带用户能做的一件事) */
     suspend fun askLocationPermission(purpose: String, withNote: Boolean): LocateFailure? {
         if (Locator.hasPermission(context)) return null
+        val deniedBefore = systemRecordedDenial()
         val grants = permissionReply.ask(locationLauncher)
         if (grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true) return null
-        // 为 false 表示系统以后不再弹出询问(用户选过"拒绝且不再询问", 或者已经拒绝过两次)
-        val activity = context as? Activity
-        val canAskAgain = activity == null || ActivityCompat.shouldShowRequestPermissionRationale(
-            activity, Manifest.permission.ACCESS_COARSE_LOCATION)
-        return if (canAskAgain) {
-            LocateFailure("没有位置权限（刚才选择了不允许），无法$purpose。" + (if (withNote) LOCATION_PRIVACY_NOTE else ""),
-                LocateAction.ASK_PERMISSION, "再次申请")
-        } else {
-            LocateFailure(
-                "没有位置权限，并且系统不会再弹出询问，无法$purpose。" +
-                    "请到系统设置里，在这个应用的权限中开启“位置”",
-                LocateAction.OPEN_APP_SETTINGS, "打开设置")
+        // 没有被允许时, App 能确定的只有系统当场回答的一个事实: 有没有记着"用户拒绝过"(申请前、申请后各问一次)。
+        // 单看一次申请分不清"询问被关掉了"和"系统不再弹询问": 两种情况下这个页面都会被系统暂停一次、收到的答复都是"拒绝"
+        // (2026-12-04 抓系统的事件日志实测; 1.3.3 及以前把前一种错当成后一种, 提示"系统不会再弹出询问", 实际上会再问)。
+        // 也不能够靠 App 自己记住"见过拒绝"来补: 系统设置里的"重置应用偏好设置"会清掉系统的记录而 App 的数据还在,
+        // 那一位就错了(同日实测)。按能确定的事实分:
+        //   申请前没有记录、申请后有        用户刚才点了"不允许"(第一次)             还会再问   "再次申请"
+        //   申请前有、申请后也有            记录没有变: 这次的询问被关掉了            还会再问   "再次申请"
+        //   申请前有、申请后没有            用户第二次点了"不允许"                   不再问     "打开设置"
+        //   前后都没有记录                  说不准, 下面几种都符合, 所以说都成立的话、两个按钮都给:
+        //                                  Android 11 起刚装好就关掉了询问(还会再问); 拒绝过两次之后 App 重启了(不再问);
+        //                                  在系统设置里做过"重置应用偏好设置"之后关掉了询问(还会再问);
+        //                                  Android 10 及更早: 拒绝时勾了"不再询问"(不再问)
+        // 依据(2026-12-04, 模拟器 Android 15 实测): "不再询问"只由询问里的第二次拒绝造成; 在系统设置里把权限改成"不允许"
+        // (不论之前是没记录、拒绝过一次、还是允许过)之后, 系统照样会再问
+        val deniedNow = systemRecordedDenial()
+        val note = if (withNote) LOCATION_PRIVACY_NOTE else ""
+        return when {
+            !deniedBefore && deniedNow ->
+                LocateFailure("没有位置权限（刚才选择了不允许），无法$purpose。$note", LocateAction.ASK_PERMISSION, "再次申请")
+            deniedBefore && deniedNow ->
+                LocateFailure(
+                    (if (Build.VERSION.SDK_INT >= 30) "没有位置权限（刚才的询问被关掉了，没有选择），无法$purpose。"
+                     else "没有位置权限（这次也没有允许），无法$purpose。") + note,
+                    LocateAction.ASK_PERMISSION, "再次申请")
+            deniedBefore ->
+                LocateFailure(
+                    "没有位置权限，并且系统不会再弹出询问，无法$purpose。" +
+                        "请到系统设置里，在这个应用的权限中开启“位置”",
+                    LocateAction.OPEN_APP_SETTINGS, "打开设置")
+            else ->
+                LocateFailure(
+                    "没有位置权限，无法$purpose。可以点“再次申请”向系统再申请一次；" +
+                        "系统不再弹出询问的话，到系统设置里，在这个应用的权限中开启“位置”。$note",
+                    LocateAction.ASK_PERMISSION, "再次申请", LocateAction.OPEN_APP_SETTINGS, "打开设置")
         }
     }
 

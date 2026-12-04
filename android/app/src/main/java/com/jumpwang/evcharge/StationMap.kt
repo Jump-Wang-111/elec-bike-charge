@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -87,6 +88,11 @@ private fun installOfflineTiles(context: Context): File {
     }
     return out
 }
+
+/** 这个安装包里有没有离线地图: 看 assets 里有没有瓦片包(和 installOfflineTiles 读的是同一个名字)。
+ *  公开的仓库不带瓦片包, 从它构建出来的包里就没有(2026-12-03 实测: 1.3.3 及以前这样的包一打开地图就闪退) */
+private fun hasOfflineTiles(context: Context): Boolean =
+    context.assets.list("")?.contains(TILES_ASSET) == true
 
 /** 有现场记录的桩在地图上的标记: 绿色圆点, 白色描边。平台登记的桩用控件默认的图钉 */
 private fun recordedDot(context: Context): BitmapDrawable {
@@ -185,6 +191,9 @@ private fun buildMap(context: Context, stations: List<Station>, target: Station?
  * 位置来源: [stations] 里每台桩的坐标, 调用方已经换成"有现场记录就用记录的位置"。
  * [fixes] 是现场记录(桩编号 -> 结果): 有记录的桩画成绿点, 点开写明是谁提供的; 地图下方写明目标桩的位置来自哪里。
  * [onRecord] 不为 null 时, 看某一台桩时下面有"我就在桩旁，记录位置"的入口
+ *
+ * 安装包里没有离线地图时(公开的仓库不带瓦片包)不建地图控件, 在它的位置写明原因和别的查看办法(NoTilesNotice);
+ * 标题栏和下面"位置来自哪里"的说明照旧
  */
 @Composable
 fun StationMapScreen(
@@ -200,6 +209,8 @@ fun StationMapScreen(
     val targetFix = target?.gid?.let { fixes[it] }
     val anyFix = stations.any { it.gid != null && fixes.containsKey(it.gid) }
     val view = LocalView.current
+    val context = LocalContext.current
+    val hasTiles = remember { hasOfflineTiles(context) }
     var map by remember { mutableStateOf<MapView?>(null) }
     DisposableEffect(Unit) {
         // 这一层是白底。主界面是绿底配白色状态栏图标, 换到白底上图标就看不见了, 所以显示期间切成深色图标
@@ -231,19 +242,23 @@ fun StationMapScreen(
                 IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, contentDescription = "关闭") }
             }
             Box(Modifier.fillMaxWidth().weight(1f)) {
-                AndroidView(
-                    factory = { ctx -> buildMap(ctx, stations, target, fixes).also { map = it } },
-                    // 这个控件会把内容画到自身边界之外(实测向上溢出约 28 像素, 盖住标题), 必须裁剪
-                    modifier = Modifier.fillMaxSize().clipToBounds(),
-                )
-                Text(
-                    "© 高德地图",     // 放左下角, 右下角留给缩放按钮
-                    Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 4.dp),
-                    fontSize = 10.sp, color = Color(0xFF8A919F),
-                )
+                if (hasTiles) {
+                    AndroidView(
+                        factory = { ctx -> buildMap(ctx, stations, target, fixes).also { map = it } },
+                        // 这个控件会把内容画到自身边界之外(实测向上溢出约 28 像素, 盖住标题), 必须裁剪
+                        modifier = Modifier.fillMaxSize().clipToBounds(),
+                    )
+                    Text(
+                        "© 高德地图",     // 放左下角, 右下角留给缩放按钮
+                        Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 4.dp),
+                        fontSize = 10.sp, color = Color(0xFF8A919F),
+                    )
+                } else {
+                    NoTilesNotice(target != null)
+                }
             }
-            // 图例: 画面上有绿点时才需要
-            if (anyFix) {
+            // 图例: 有地图、且画面上有绿点时才需要
+            if (anyFix && hasTiles) {
                 Text(
                     "● 绿点：有现场记录的位置　图钉：平台登记的位置（可能不准）",
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
@@ -273,6 +288,24 @@ fun StationMapScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * 安装包里没有离线地图时, 占着地图位置的说明(1.3.4 起; 1.3.3 及以前这样的包一点"查看位置"就闪退)。
+ * 看某一台桩时标题栏右边有"用地图App打开"; 全校视图没有针对某一台桩的入口, 写明回到列表里从某一台桩进去
+ */
+@Composable
+private fun NoTilesNotice(canOpenInApp: Boolean) {
+    Box(Modifier.fillMaxSize().padding(horizontal = 32.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("这个安装包里没有离线地图", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF444444))
+            Text(
+                if (canOpenInApp) "点右上角的“用地图App打开”，可以用手机上的地图查看这台桩的位置"
+                else "在列表里点某一台桩旁边的“查看位置”，进去后用“用地图App打开”",
+                Modifier.padding(top = 8.dp), fontSize = 13.sp, color = Color.Gray, textAlign = TextAlign.Center,
+            )
         }
     }
 }

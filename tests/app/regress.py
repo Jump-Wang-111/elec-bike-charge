@@ -2,7 +2,8 @@
 """回归: 在模拟器里装的 App 上把原有的几项功能各走一遍(做了"App 内更新"之后, 在最终的包上再跑一遍用)。
 前提: 模拟器已启动, 装着要测的版本(先用 pm path 确认在); 本机的测试用令牌服务(tests/server/test_server.py)在运行。
 每次重开模拟器之后, 只跑后面几步之前要先 `python -I tests/emulator/mock.py setup`(模拟定位来源不会跨重启保留),
-否则排序用的不是指定的位置, 距离会和独立计算对不上。
+否则排序用的不是指定的位置, 距离会和独立计算对不上。setup 出错时以退出码 1 结束, prepare 里"重建模拟定位来源"这一项记为失败并停下(不跑后面的几步)
+(2026-12-04 之前它出错也以 0 结束: 那一次 adb shell 的模拟定位许可被系统设置里的"重置应用偏好设置"清掉, 来源没建起来, 这一项却被记成通过, 后面 8 项跟着失败)。
   python -I tests/app/regress.py prepare   App 的设置换成只有服务器地址(指向测试服务, 首页回到预置的 4 台桩); 授予定位权限; 给测试服务写一份位置表(用仓库里的名单 server/school_piles.json, 测试服务把它当服务器上的名单);
                                               重建模拟定位来源; 从全校页加入 3 台桩(首页预置的桩没有编号和坐标, 排不了序);
                                               加入前后核对首页原有卡片的状态和"更新于"时间都没有变(2026-12-03 起)
@@ -46,6 +47,10 @@ bad = []
 def report(ok, name, detail=''):
     bad.append(not ok)
     print(('  通过  ' if ok else '  失败  ') + name, detail, flush=True)
+
+
+class Stop(Exception):
+    """某一步出了不该带着往下跑的错: 内容是原因, main() 打印之后停下(不跑后面的几步)"""
 
 
 def run(*args):
@@ -136,6 +141,9 @@ def prepare():
     report(True, '测试服务的位置表', '%d 台' % len(pl))
     rc, out = run('tests/emulator/mock.py', 'setup')
     report(rc == 0, '重建模拟定位来源', out.replace('\n', ' | '))
+    if rc != 0:
+        # 后面按距离排序、记录位置都要用模拟定位来源, 建不起来就不用再跑(继续跑只会得到一串"没有取到位置", 把真正的原因埋掉)
+        raise Stop('模拟定位来源没有建起来(原因见上一行), 不再继续')
     drive.stop()
     t0 = time.time()
     ok = relaunch()
@@ -272,13 +280,19 @@ def record():
     ts = drive.texts()
     line = [t for t in ts if t.startswith('这次的位置')]
     report(rc == 0 and line and '精度约 5 米' in line[0], '定位', line[0] if line else out[-160:])
-    before = json.loads(urllib.request.urlopen('http://127.0.0.1:18734/fixes?key=' + KEY, timeout=5).read().decode('utf-8'))['fixes']
+    def records():
+        """测试服务里现场记录的总条数。/fixes 按桩返回"记录最多的一组"的条数 n 和其余各组的条数 others, 两者相加是这台桩的全部条数。
+        以前数的是有记录的桩有几台: 同一台桩再传一条(同一位置, 归进同一组)时台数不变, 只有测试服务里还没有这台桩的记录时才成立
+        (2026-12-04 同一台测试服务上的第三次回归在这里失败, 上传本身是成功的)"""
+        fx = json.loads(urllib.request.urlopen('http://127.0.0.1:18734/fixes?key=' + KEY, timeout=5).read().decode('utf-8'))['fixes']
+        return sum(v['n'] + v['others'] for v in fx.values())
+    before = records()
     report(drive.tap('上传：把这里记为这台桩的位置'), '点上传')
     ts = drive.wait(lambda ts: any('已上传' in t or '没有成功' in t for t in ts), 20)
-    after = json.loads(urllib.request.urlopen('http://127.0.0.1:18734/fixes?key=' + KEY, timeout=5).read().decode('utf-8'))['fixes']
+    after = records()
     ok = [t for t in ts if '已上传' in t]
     report(bool(ok), '上传之后的提示', ok[0] if ok else (ts[:3] or '15 秒内没有出现结果'))
-    report(len(after) == len(before) + 1, '测试服务里多了一条记录', '%d -> %d 台' % (len(before), len(after)))
+    report(after == before + 1, '测试服务里多了一条记录', '%d -> %d 条' % (before, after))
     close_overlay()
 
 
@@ -326,8 +340,11 @@ def main():
     if not names or any(n not in STEPS for n in names):
         print(__doc__)
         return 1
-    for n in names:
-        STEPS[n]()
+    try:
+        for n in names:
+            STEPS[n]()
+    except Stop as e:
+        print('\n停下: %s' % e)
     print('\n结果: %s' % ('全部通过' if not any(bad) else '有 %d 项没通过' % sum(bad)))
     return 1 if any(bad) else 0
 

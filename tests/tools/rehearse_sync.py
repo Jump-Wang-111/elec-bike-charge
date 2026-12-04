@@ -15,6 +15,7 @@
   MSYS_NO_PATHCONV=1 wsl -u root python3 /mnt/<盘>/.../tests/tools/rehearse_sync.py /mnt/<盘>/.../<项目根目录> <临时文件在 WSL 里的路径>
 要以 root 运行: 换入的文件属主要设成 root, 不是 root 设不了。
 """
+import atexit
 import hashlib
 import json
 import os
@@ -37,6 +38,7 @@ NAME = 'sync-REHEARSAL'
 KEY = 'rehearsal-key-0123456789'
 OLD = b'# old token_store.py\n'
 W = tempfile.mkdtemp(prefix='evsync_rehearsal_')
+atexit.register(shutil.rmtree, W, True)      # 中途抛异常而退出时也删掉临时目录(2026-12-04: WSL 的 /tmp 里清出过两个这样的)
 R, ETC, STUBS = W + '/evcharge', W + '/etc-systemd', W + '/bin'
 MANIFEST = W + '/manifest.tsv'
 ENV = fake_cmds.install(STUBS, W, R)

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """测试用: 把全校页列表里的每一行读出来(名称、距离、有没有"现场记录"标记), 自上而下。从列表顶部开始读, 自动翻到底。
 已有的 collect_school.py 按"距离文字在 x 560~760"找距离; 行里多了"现场记录"标记之后距离会往左挪, 所以另写这一个。
+名称不能只按位置找: 有"现场记录"标记的行, 距离被挤到 x<560(2026-12-04 模拟器实测 x=474), 按"x<560 里最短的一条"找名称会把距离当成名称。
 用法(在项目根目录): python -I tests/app/collect_fix.py"""
 import os
 import re
@@ -10,6 +11,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))     # tests/<子目录> -> 项目根目录
 EMU = [sys.executable, '-I', os.path.join(ROOT, 'tests', 'emulator', 'emu.py')]
+DIST = re.compile(r'^\d+(米| 米)$|^\d+\.\d+ 公里$')
 
 
 def run(cmd, *a):
@@ -33,8 +35,9 @@ def screen():
         if d not in ('展开', '收起'):
             continue
         line = [(xx, tt) for xx, yy, tt, _ in ns if abs(yy - y) < 14 and tt]
-        names = [tt for xx, tt in line if xx < 560]
-        dist = [tt.strip() for xx, tt in line if re.match(r'^\d+(米| 米)$|^\d+\.\d+ 公里$', tt.strip())]
+        # 名称: 这一行里 x<560、不是距离的文字里最短的一条。距离: 按文字的样子认, 不看位置
+        names = [tt for xx, tt in line if xx < 560 and not DIST.match(tt.strip())]
+        dist = [tt.strip() for xx, tt in line if DIST.match(tt.strip())]
         rows.append((min(names, key=len) if names else '', dist[-1] if dist else '',
                      any(tt.strip() == '现场记录' for _, tt in line)))
     return rows
@@ -44,18 +47,17 @@ def main():
     seen, same, last_first = [], 0, None
     while True:
         rows = screen()
-        # 这一屏的开头可能和已经读到的末尾重叠(拖动时列表不是整屏移动): 找出最长的一段重叠, 从重叠之后接着记
-        start, overlap = 0, 0
-        for k in range(min(len(rows), len(seen)), 0, -1):
-            if [r[0] for r in seen[-k:]] == [r[0] for r in rows[:k]]:
-                overlap = k
-                break
-        if overlap:
-            start = overlap
-        elif seen and rows:
-            known = [s[0] for s in seen]
-            start = next((i for i, r in enumerate(rows) if r[0] and r[0] not in known), len(rows))
-        seen.extend(r for r in rows[start:] if r[0])
+        for r in rows:
+            if not r[0]:
+                continue
+            i = next((j for j in range(len(seen) - 1, -1, -1) if seen[j][0] == r[0]), None)
+            if i is None:
+                seen.append(r)             # 列表只往下翻, 没读到的行都在已经读到的后面
+            else:
+                # 同一行又读到了, 取两次的并集(同一行的内容不会变)。屏幕最底下的行只露出上面一截时, 名称(字高大)还看得见,
+                # 距离(字高小)已经出了屏幕, 读出来没有距离; 翻到下一屏这一行才完整(2026-12-04 模拟器实测: 名称的可见高度 3 像素)。
+                # 以前把这一屏开头和上一屏末尾重名的行当作重叠跳过, 那条没有距离的记录就留下来了
+                seen[i] = (seen[i][0], seen[i][1] or r[1], seen[i][2] or r[2])
         same = same + 1 if rows and last_first == rows[0][0] else 0
         last_first = rows[0][0] if rows else None
         if same >= 2 or len(seen) > 80:

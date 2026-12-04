@@ -28,16 +28,21 @@ def nodes():
     return out
 
 
+DIST = re.compile(r'^\d+(米| 米)$|^\d+\.\d+ 公里$')
+
+
 def school_rows(nodes=None):
-    """全校页上屏幕里看得见的行: [(名称, 距离或空串)], 自上而下。每一行右端有"展开"或"收起"按钮"""
+    """全校页上屏幕里看得见的行: [(名称, 距离或空串)], 自上而下。每一行右端有"展开"或"收起"按钮。
+    距离按文字的样子认, 不按位置: 有"现场记录"标记的行, 距离被挤到 x<560(2026-12-04 模拟器实测 x=474)"""
     nodes = ui_nodes() if nodes is None else nodes
     out = []
     for x, y, t, d in nodes:
         if d in ('展开', '收起'):
-            name = [t for xx, yy, t, _ in nodes if abs(yy - y) < 14 and xx < 560 and t]
-            dist = [t for xx, yy, t, _ in nodes if abs(yy - y) < 14 and 560 <= xx < 760 and t]
+            line = [(xx, tt.strip()) for xx, yy, tt, _ in nodes if abs(yy - y) < 14 and tt]
+            name = [tt for xx, tt in line if xx < 560 and not DIST.match(tt)]
+            dist = [tt for xx, tt in line if DIST.match(tt)]
             if name:
-                out.append((name[-1].strip(), dist[-1] if dist else ''))
+                out.append((name[-1], dist[-1] if dist else ''))
     return out
 
 

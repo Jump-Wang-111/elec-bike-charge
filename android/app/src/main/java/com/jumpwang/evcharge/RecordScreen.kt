@@ -216,10 +216,17 @@ fun RecordScreen(
 
                     is RecState.Rejected -> {
                         Text(s.failure.reason, fontSize = 13.sp, color = RecRed)
-                        if (s.failure.action != LocateAction.NONE) {
-                            TextButton(onClick = {
-                                if (s.failure.action == LocateAction.ASK_PERMISSION) startLocate() else onOpenSettings(s.failure.action)
-                            }) { Text(s.failure.actionLabel) }
+                        Row {
+                            if (s.failure.action != LocateAction.NONE) {
+                                TextButton(onClick = {
+                                    if (s.failure.action == LocateAction.ASK_PERMISSION) startLocate() else onOpenSettings(s.failure.action)
+                                }) { Text(s.failure.actionLabel) }
+                            }
+                            if (s.failure.moreAction != LocateAction.NONE) {
+                                TextButton(onClick = {
+                                    if (s.failure.moreAction == LocateAction.ASK_PERMISSION) startLocate() else onOpenSettings(s.failure.moreAction)
+                                }) { Text(s.failure.moreActionLabel) }
+                            }
                         }
                         Button(onClick = ::startLocate, colors = accent) { Text("重新定位") }
                     }

@@ -19,17 +19,18 @@ MOCK = [sys.executable, '-I', os.path.join(ROOT, 'tests', 'emulator', 'mock.py')
 
 
 def run(cmd, *a):
+    """返回 (输出, 退出码)"""
     r = subprocess.run(cmd + list(a), capture_output=True)
-    return (r.stdout + r.stderr).decode('utf-8', 'replace').strip()
+    return (r.stdout + r.stderr).decode('utf-8', 'replace').strip(), r.returncode
 
 
 def texts():
-    return run(UI, 'texts')
+    return run(UI, 'texts')[0]
 
 
 def button_at(want):
     """文字是 want 的那个控件的中心坐标 (x, y); 屏幕上没有时返回 None"""
-    for line in run(UI, 'dump').splitlines():
+    for line in run(UI, 'dump')[0].splitlines():
         m = re.match(r'\(\s*(\d+),\s*(\d+)\)\s+text=\'(.*)\'\s*$', line)
         if m and m.group(3) == want:
             return int(m.group(1)), int(m.group(2))
@@ -60,8 +61,10 @@ def main():
         return 1
     print('点击之后 %.1f 秒: 屏幕上出现"正在定位"' % seen)
     for _ in range(4):                           # 登记之后再推, 连推 4 次
-        out = run(MOCK, 'gps', lat, lng, acc)
+        out, rc = run(MOCK, 'gps', lat, lng, acc)
         print('  推位置(%s, %s, 精度 %s): %s' % (lat, lng, acc, out or 'ok'))
+        if rc != 0:                              # 没推进去(mock.py 已打印模拟器的报错, 多半是测试来源不存在): 定位不会有结果, 不再等
+            return 1
         time.sleep(0.8)
     t1 = time.time()
     t = ''

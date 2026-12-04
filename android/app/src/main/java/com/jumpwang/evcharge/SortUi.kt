@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -88,27 +90,48 @@ fun locatingLine(fix: Fix?): String =
     if (fix == null) "正在取位置（从点下去算最多等 ${Locator.WAIT_MS / 1000} 秒）…"
     else "已经按${Locator.label(fix.provider)}的位置排好，还在等 GPS 的结果"
 
-/** 取不到位置时显示的一条: 原因, 可以做的一件事(没有就不显示按钮), 关闭 */
+/** 取不到位置时显示的一条: 原因, 可以做的事(一到两件, 没有就不显示按钮), 关闭。
+ *  只有一件事时按钮和文字在同一行(原来的样子); 有两件事时按钮放在文字下面一行 */
 @Composable
 fun LocateErrorBar(failure: LocateFailure, onAction: (LocateAction) -> Unit, onDismiss: () -> Unit) {
+    val close = @Composable {
+        IconButton(onClick = onDismiss) {
+            Icon(Icons.Filled.Close, contentDescription = "关闭这条提示", tint = Color.Gray,
+                modifier = Modifier.size(18.dp))
+        }
+    }
     Surface(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
         shape = RoundedCornerShape(10.dp),
         color = Color(0xFFFFE9E9),
     ) {
-        Row(
-            Modifier.padding(start = 12.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(failure.reason, color = Color(0xFFCC3322), fontSize = 13.sp, modifier = Modifier.weight(1f))
-            if (failure.action != LocateAction.NONE) {
-                TextButton(onClick = { onAction(failure.action) }) {
-                    Text(failure.actionLabel, color = FreeFg, fontSize = 13.sp)
+        if (failure.moreAction == LocateAction.NONE) {
+            Row(
+                Modifier.padding(start = 12.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(failure.reason, color = Color(0xFFCC3322), fontSize = 13.sp, modifier = Modifier.weight(1f))
+                if (failure.action != LocateAction.NONE) {
+                    TextButton(onClick = { onAction(failure.action) }) {
+                        Text(failure.actionLabel, color = FreeFg, fontSize = 13.sp)
+                    }
                 }
+                close()
             }
-            IconButton(onClick = onDismiss) {
-                Icon(Icons.Filled.Close, contentDescription = "关闭这条提示", tint = Color.Gray,
-                    modifier = Modifier.size(18.dp))
+        } else {
+            Column(Modifier.padding(start = 12.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(failure.reason, color = Color(0xFFCC3322), fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    close()
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { onAction(failure.action) }) {
+                        Text(failure.actionLabel, color = FreeFg, fontSize = 13.sp)
+                    }
+                    TextButton(onClick = { onAction(failure.moreAction) }) {
+                        Text(failure.moreActionLabel, color = FreeFg, fontSize = 13.sp)
+                    }
+                }
             }
         }
     }

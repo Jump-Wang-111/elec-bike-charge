@@ -23,6 +23,7 @@ verify_capture.py 在演练里是一个只打印一行字的替身(真的那个�
   MSYS_NO_PATHCONV=1 wsl -u root python3 /mnt/<盘>/.../tests/tools/rehearse_migrate.py /mnt/<盘>/.../<项目根目录> <临时文件在 WSL 里的路径>
 要以 root 运行: 文件的属主、组要设成 root 和指定的组。
 """
+import atexit
 import hashlib
 import json
 import os
@@ -47,6 +48,7 @@ NAME = 'migrate-REHEARSAL'
 KEY = '0123456789abcdef0123456789abcdef'            # 32 位十六进制的假密钥, 不是真的
 OLD_TOKEN = ('# 旧的令牌服务(演练用)\nACCESS_KEY = "%s"   # 写死在文件里\n' % KEY).encode()
 W = tempfile.mkdtemp(prefix='evmigrate_rehearsal_')
+atexit.register(shutil.rmtree, W, True)      # 中途抛异常而退出时也删掉临时目录(同 rehearse_sync.py)
 OLD, R, ETC, SBIN, STUBS = W + '/opt/mitm', W + '/opt/evcharge', W + '/etc/systemd/system', W + '/usr/local/sbin', W + '/bin'
 MANIFEST = W + '/manifest.tsv'
 n = bad = 0

@@ -1,4 +1,4 @@
-# 每次推送和每次拉取请求都跑: 服务器端的四个自检、脚本里的路径核对、构建一次 App、演练部署工具。
+# 每次推送和每次拉取请求都跑: 服务器端的四个自检(之后核对 /tmp 里没有留下东西)、脚本里的路径核对、构建一次 App、演练部署工具。
 # 服务器端的脚本只用本机回环地址和临时目录; 演练用假的 systemctl 等命令, 不连任何服务器。
 name: CI
 
@@ -19,11 +19,25 @@ jobs:
         run: python3 -I tools/check_paths.py
       - name: 四个自检
         run: |
+          ls -A /tmp | sort > /tmp/evcharge_ci_tmp_before.txt
           for t in selftest_token_store.py selftest_push.py selftest_renew.py selftest_fetch_devices.py; do
             echo "== $t"
             python3 -I "server/$t" > "/tmp/$t.log" 2>&1 || { tail -40 "/tmp/$t.log"; exit 1; }
             tail -1 "/tmp/$t.log"
           done
+      - name: 自检有没有在 /tmp 里留下东西
+        # 2026-12-04 在本机的 WSL 里清出过 17 个 selftest_push.py 留下的临时目录, 原因没有查明(契约文档第三十一节)。
+        # 这里比的是自检前后 /tmp 里的条目: 多出来了就带着清单判失败, 下一次出现时能拿到现场
+        run: |
+          ls -A /tmp | sort > /tmp/evcharge_ci_tmp_after.txt
+          comm -13 /tmp/evcharge_ci_tmp_before.txt /tmp/evcharge_ci_tmp_after.txt \
+            | grep -v -E '^(selftest_[a-z_]+\.py\.log|evcharge_ci_tmp_after\.txt)$' > /tmp/evcharge_ci_tmp_new.txt || true
+          if [ -s /tmp/evcharge_ci_tmp_new.txt ]; then
+            echo "自检在 /tmp 里留下了东西:"
+            while read -r f; do find "/tmp/$f" -printf '%y %s 字节 修改于 %TY-%Tm-%Td %TH:%TM:%.2TS  %p\n'; done < /tmp/evcharge_ci_tmp_new.txt
+            exit 1
+          fi
+          echo "自检没有在 /tmp 里留下东西"
 
   app-build:
     name: App 构建
@@ -35,7 +49,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
-      # 仓库里没有地图瓦片包(README"构建 App"): 这一步只确认代码能构建, 构建出来的包打开地图会闪退, 不是可以发布的包
+      # 仓库里没有地图瓦片包(README"构建 App"): 这一步只确认代码能构建, 构建出来的包里没有离线地图, 不是可以发布的包
       - name: 用 Gradle Wrapper 构建
         working-directory: android
         run: ./gradlew --no-daemon :app:assembleDebug

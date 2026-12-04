@@ -29,7 +29,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)                     # -I 模式下脚本所在的目录不在 sys.path 里; migrate_layout.py 从这里导入下面的函数
-sys.stdout.reconfigure(encoding='utf-8')
+sys.stdout.reconfigure(encoding='utf-8', line_buffering=True)      # 输出重定向到文件时也一行一行地写: 等安全窗口要十几分钟, 中途要看进度
 
 REMOTE = '/opt/evcharge'                     # 服务器上的目录, 对应仓库的 server/
 ETC_SYSTEMD = '/etc/systemd/system'

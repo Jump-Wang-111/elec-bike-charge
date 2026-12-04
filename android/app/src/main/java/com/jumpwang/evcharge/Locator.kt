@@ -29,8 +29,14 @@ data class Fix(
 /** 取不到位置时, 用户可以做的一件事 */
 enum class LocateAction { NONE, ASK_PERMISSION, OPEN_APP_SETTINGS, OPEN_LOCATION_SETTINGS }
 
-/** 取不到位置的原因, 以及用户可以做的一件事(没有就是 NONE) */
-class LocateFailure(val reason: String, val action: LocateAction = LocateAction.NONE, val actionLabel: String = "")
+/** 取不到位置的原因, 以及用户可以做的一件事(没有就是 NONE)。个别情况下有两件事可做: moreAction(没有就是 NONE) */
+class LocateFailure(
+    val reason: String,
+    val action: LocateAction = LocateAction.NONE,
+    val actionLabel: String = "",
+    val moreAction: LocateAction = LocateAction.NONE,
+    val moreActionLabel: String = "",
+)
 
 /**
  * 取一次当前位置。"按距离排序"时位置只在这台手机上计算, 不发送到任何地方;

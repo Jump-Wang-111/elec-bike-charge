@@ -43,7 +43,9 @@ python -I tests/server/test_server.py            # 启动（加 --fresh 先清�
 
 ## emulator/ —— 操作模拟器的小工具
 
-`emu.py`（截图、列出控件、点击、输入、滑动）、`ui.py`（和 `emu.py` 相同的命令，另加几个）、`mock.py`（往模拟器的模拟定位来源里放一个位置）、
+`emu.py`（截图、列出控件、点击、输入、滑动）、`ui.py`（和 `emu.py` 相同的命令，另加几个）、`mock.py`（往模拟器的模拟定位来源里放一个位置；
+`setup` 先给 adb shell 模拟定位的许可、再建两个测试来源——系统设置里的"重置应用偏好设置"会把这个许可清掉，2026-12-04 实测；
+任何一条命令在模拟器上出错都以退出码 1 结束并打印系统的报错）、
 `home.py` / `school.py` / `home_del.py` / `home_rename.py`（首页和全校页的排序测试、删除、改名）。adb 的位置从 `android/local.properties` 读。
 截图存到 `shots/`（不入库）。
 
