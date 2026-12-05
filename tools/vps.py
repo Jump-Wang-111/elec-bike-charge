@@ -18,6 +18,12 @@
 (2026-11-25 实测: 这条线路到服务器的 SSH 端口大约每 6 次连接有 1 次超时, 其余的 0.1 秒内就连上)
 
 退出码: 0 成功; 1 远程命令失败; 2 密码被拒; 3 连不上, 或者读不到配置; 4 主机密钥与记录不一致
+
+输出的约定(2026-12-05 起): 标准输出里只有远程命令(脚本)的标准输出; 这个工具自己的提示(第几次没连上、已上传、已下载)、
+它自己的出错信息、远程命令的标准错误, 都写到标准错误。所以调用它的程序可以放心把标准输出当成数据来解析
+(tools/publish_piles.py 读服务器上的名单文件就是这样做的)。在这之前, "第 N 次没有连上"的提示打在标准输出里:
+第一次连接正好超时的时候, 它排在数据的最前面, 发布名单的工具把整段当成 JSON 解析, 报了一个并不存在的"名单不合格"。
+自检: tests/tools/selftest_vps_streams.py。
 """
 import base64
 import hashlib
@@ -34,12 +40,19 @@ CONNECT_WAIT_SEC = 4
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)                     # -I 模式下脚本所在的目录不在 sys.path 里, 导入同目录的模块要自己加
 sys.stdout.reconfigure(encoding='utf-8')      # 输出里有中文, 统一按 UTF-8 输出
+sys.stderr.reconfigure(encoding='utf-8')
 import local_config                          # noqa: E402
+
+
+def note(*parts):
+    """这个工具自己的提示和出错信息: 一律写到标准错误。标准输出只放远程命令的标准输出"""
+    print(*parts, file=sys.stderr, flush=True)
+
 
 try:
     _SSH = local_config.load()['ssh']
 except local_config.ConfigError as e:
-    print('读不到连接信息:', e)
+    note('读不到连接信息:', e)
     sys.exit(3)
 HOST, PORT, USER, PWD = _SSH['host'], int(_SSH['port']), _SSH['user'], _SSH['password']
 PIN = _SSH['host_key'].strip()               # 记下的主机密钥指纹
@@ -78,8 +91,8 @@ def main():
     # 远程路径被改写后会在服务器上写到错误的位置, 所以这里直接拒绝, 并提示关闭路径改写
     remote_args = {'put': a[1:2], 'get': a[:1], 'mput': a[:1]}.get(cmd, [])
     if any(re.match(r'^[A-Za-z]:', p) for p in remote_args):
-        print('远程路径被 Git Bash 改写成了 Windows 路径:', remote_args,
-              '\n请在命令前面加 MSYS_NO_PATHCONV=1 再执行。')
+        note('远程路径被 Git Bash 改写成了 Windows 路径:', remote_args,
+             '\n请在命令前面加 MSYS_NO_PATHCONV=1 再执行。')
         sys.exit(1)
     c = paramiko.SSHClient()
     c.set_missing_host_key_policy(Pinned())
@@ -91,27 +104,27 @@ def main():
             break
         except paramiko.AuthenticationException:
             # 已经连上、密码被拒: 服务器上记下了一次认证失败。不再重试
-            print('密码被拒绝。不再重试。')
+            note('密码被拒绝。不再重试。')
             sys.exit(2)
         except paramiko.SSHException as e:
             if '主机密钥' in str(e):
-                print(e)
+                note(e)
                 sys.exit(4)
             if last:
-                print('连接失败:', e)
+                note('连接失败:', e)
                 sys.exit(3)
         except OSError as e:
             if last:
-                print('连接失败:', e)
+                note('连接失败:', e)
                 sys.exit(3)
-        print(f'[第 {attempt} 次没有连上(还没有发出密码), {CONNECT_WAIT_SEC} 秒后再试]', flush=True)
+        note(f'[第 {attempt} 次没有连上(还没有发出密码), {CONNECT_WAIT_SEC} 秒后再试]')
         time.sleep(CONNECT_WAIT_SEC)
     try:
         if cmd == 'put':
             sftp = c.open_sftp()
             sftp.put(a[0], a[1])
             sftp.close()
-            print('已上传', a[0], '->', a[1])
+            note('已上传', a[0], '->', a[1])
         elif cmd == 'mput':
             sftp = c.open_sftp()
             try:
@@ -121,13 +134,13 @@ def main():
             for f in a[1:]:
                 remote = a[0].rstrip('/') + '/' + os.path.basename(f)
                 sftp.put(f, remote)
-                print('已上传', f, '->', remote)
+                note('已上传', f, '->', remote)
             sftp.close()
         elif cmd == 'get':
             sftp = c.open_sftp()
             sftp.get(a[0], a[1])
             sftp.close()
-            print('已下载', a[0], '->', a[1], os.path.getsize(a[1]), '字节')
+            note('已下载', a[0], '->', a[1], os.path.getsize(a[1]), '字节')
         elif cmd == 'run':
             code = exec_cmd(c, a[0])
             sys.exit(code)
@@ -143,13 +156,14 @@ def main():
             code = exec_cmd(c, (
                 "sed -i 's/\\r$//' {r} && rm -f {log} {rc} && "
                 "(setsid bash -c 'bash {r} {args} > {log} 2>&1; echo $? > {rc}' < /dev/null &) && "
-                # 等待期间每 20 秒输出一个点: 远程脚本的输出都写进日志, 连接上长时间没有数据会被断开
-                "n=0; while [ ! -f {rc} ]; do sleep 1; n=$((n+1)); [ $((n % 20)) -eq 0 ] && echo -n .; done; "
+                # 等待期间每 20 秒输出一个点(写到标准错误, 不混进脚本的标准输出): 远程脚本的输出都写进日志,
+                # 连接上长时间没有数据会被断开
+                "n=0; while [ ! -f {rc} ]; do sleep 1; n=$((n+1)); [ $((n % 20)) -eq 0 ] && echo -n . >&2; done; "
                 "echo; cat {log}; c=$(cat {rc}); "
                 "rm -f {r} {log} {rc}; exit $c").format(r=remote, log=log, rc=rc_file, args=args))
             sys.exit(code)
         else:
-            print(__doc__)
+            note(__doc__)
             sys.exit(1)
     finally:
         c.close()
@@ -160,10 +174,11 @@ def exec_cmd(c, command):
     o = out.read().decode('utf-8', 'replace')
     e = err.read().decode('utf-8', 'replace')
     code = out.channel.recv_exit_status()
-    sys.stdout.write(o)
-    if e:
-        sys.stdout.write('[stderr] ' + e)
+    sys.stdout.write(o)                # 远程命令的标准输出 -> 本地的标准输出(数据)
+    sys.stderr.write(e)                # 远程命令的标准错误 -> 本地的标准错误
+    sys.stderr.flush()
     return code
 
 
-main()
+if __name__ == '__main__':
+    main()

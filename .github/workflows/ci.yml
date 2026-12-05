@@ -69,3 +69,5 @@ jobs:
         run: |
           git ls-files server > /tmp/server_files.txt
           sudo python3 tests/tools/rehearse_sync.py "$PWD" /tmp/server_files.txt
+      - name: 连接工具的输出约定、发布名单的工具（不连服务器）
+        run: python3 -I tests/tools/selftest_vps_streams.py

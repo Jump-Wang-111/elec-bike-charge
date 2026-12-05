@@ -16,6 +16,8 @@
   5. 原子替换 /opt/evcharge/school_piles.json, 旧的留一份备份 school_piles.json.bak-<时间>。不用重启令牌服务
   6. 在服务器本机问一次 GET /piles: 数量和版本要和新名单一致
 不打印密钥。退出码: 0 发布成功(只核对时: 核对通过); 1 没有发布, 原因见输出
+读服务器上的名单时只解析 vps.py 的标准输出(那是数据); vps.py 自己的提示和远程命令的标准错误在标准错误里, 只用来写出错信息。
+自检: tests/tools/selftest_vps_streams.py。
 """
 import argparse
 import hashlib
@@ -45,17 +47,19 @@ class PublishError(Exception):
 
 
 def run(args):
+    """运行一个子进程。返回 (退出码, 标准输出, 标准错误)。两个流分开返回: 标准输出是数据(比如服务器上名单文件的内容),
+    标准错误只用来写进出错信息。2026-12-05 之前把两个流合在一起当数据解析, 见 tests/tools/selftest_vps_streams.py 的说明"""
     r = subprocess.run(args, capture_output=True)
-    return r.returncode, (r.stdout + r.stderr).decode('utf-8', 'replace').strip()
+    return r.returncode, r.stdout.decode('utf-8', 'replace'), r.stderr.decode('utf-8', 'replace')
 
 
 def vps(*args):
-    """运行 vps.py(连接服务器)。返回 (退出码, 输出)"""
+    """运行 vps.py(连接服务器)。返回 (退出码, 远程命令的标准输出, 标准错误)"""
     return run([sys.executable, '-I', VPS] + list(args))
 
 
 def sh(script, *args):
-    """在服务器上执行一段 shell 脚本(写进临时文件, 用 vps.py sh 上传执行; 参数原样传给它)。返回 (退出码, 输出)"""
+    """在服务器上执行一段 shell 脚本(写进临时文件, 用 vps.py sh 上传执行; 参数原样传给它)。返回 (退出码, 脚本的标准输出, 标准错误)"""
     fd, path = tempfile.mkstemp(suffix='.sh')
     with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as f:
         f.write(script)
@@ -63,6 +67,13 @@ def sh(script, *args):
         return vps('sh', path, *args)
     finally:
         os.remove(path)
+
+
+def show(out, err):
+    """把一次远程执行的两个流打印出来给人看(空的流不打)"""
+    for text in (out, err):
+        if text.strip():
+            print(text.strip())
 
 
 SHOW = r'''#!/bin/bash
@@ -159,9 +170,9 @@ def main():
         except piles_rules.PilesError as e:
             raise PublishError('本机核对不合格: %s' % e)
         print('本机核对通过: %d 台, 版本 %s (%d 字节)' % (len(new), version[:16], len(raw)))
-        rc, out = sh(SHOW, LIVE)
+        rc, out, err = sh(SHOW, LIVE)
         if rc != 0:
-            raise PublishError('读不到服务器上现在的名单(vps.py 退出码 %d): %s' % (rc, out[-300:]))
+            raise PublishError('读不到服务器上现在的名单(vps.py 退出码 %d): %s' % (rc, (out + err)[-300:]))
         old, old_v = [], None
         if out.strip() not in ('NONE', ''):
             try:
@@ -181,21 +192,21 @@ def main():
         if not a.run:
             print('只做了核对, 没有发布。要发布加上 --run')
             return 0
-        rc, out = vps('run', 'mkdir -p /opt/evcharge/piles/incoming')
+        rc, out, err = vps('run', 'mkdir -p /opt/evcharge/piles/incoming')
         if rc != 0:
-            raise PublishError('在服务器上建不了 /opt/evcharge/piles/incoming: %s' % out[-200:])
-        rc, out = vps('put', path, INCOMING)
+            raise PublishError('在服务器上建不了 /opt/evcharge/piles/incoming: %s' % (out + err)[-200:])
+        rc, out, err = vps('put', path, INCOMING)
         if rc != 0:
-            raise PublishError('上传失败: %s' % out[-300:])
+            raise PublishError('上传失败: %s' % (out + err)[-300:])
         print('已上传 %s -> %s' % (path, INCOMING))
         rules_hash = hashlib.sha256(open(os.path.join(ROOT, 'server', 'piles_rules.py'), 'rb').read()).hexdigest()
-        rc, out = sh(CHECK, RULES, rules_hash, INCOMING)
-        print(out)
+        rc, out, err = sh(CHECK, RULES, rules_hash, INCOMING)
+        show(out, err)
         if rc != 0:
             vps('run', 'rm -f %s' % INCOMING)
             raise PublishError('服务器上的核对没有通过, 没有替换文件(上传的文件已删掉)')
-        rc, out = sh(PUBLISH, INCOMING, LIVE, version, str(len(new)))
-        print(out)
+        rc, out, err = sh(PUBLISH, INCOMING, LIVE, version, str(len(new)))
+        show(out, err)
         if rc != 0:
             raise PublishError('发布没有完成, 见上面的 STOP')
         print('已发布: %d 台, 版本 %s。装了 1.3.1 及以后版本的人下次打开 App 时拿到新名单' % (len(new), version[:16]))
@@ -205,4 +216,5 @@ def main():
         return 1
 
 
-sys.exit(main())
+if __name__ == '__main__':
+    sys.exit(main())
