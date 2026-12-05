@@ -4,7 +4,8 @@
 约定: vps.py 的标准输出里只有远程命令(脚本)的标准输出; 它自己的提示(第几次没连上、已上传、已下载)、它自己的出错信息、
 远程命令的标准错误, 都在标准错误里。把输出当成数据的程序(发布名单的工具)只读标准输出。
 起因: 2026-12-05 发布名单, 第一次连接正好超时, "第 1 次没有连上"的提示当时打在标准输出里、排在数据的最前面,
-发布名单的工具把标准输出和标准错误合在一起当成 JSON 解析, 报了一个并不存在的"名单不合格"(契约文档第三十三节)。
+发布名单的工具把标准输出和标准错误合在一起当成 JSON 解析, 报了一个并不存在的"名单不合格"
+(经过见 docs/事故经过摘录.md 里"发布名单的工具把连接重试的提示当成了名单内容"那部分)。
 
 做法: 把 paramiko、本机配置(local_config)、time.sleep 换成假的, 直接运行 vps.py 里的 main();
 三个工具都用一个假的 vps.py(子进程, 不连服务器): 它按被要求执行的内容给出那一步的输出, 提示可以写在标准错误里(现在的做法),
@@ -229,7 +230,7 @@ ok(FakeSSHClient.connects == tries and len(SLEEPS) == tries - 1, '3 一共试了
 
 # 4 sh
 tmp = tempfile.mkdtemp(prefix='evcharge_selftest_vps_')
-atexit.register(shutil.rmtree, tmp, True)      # 中途抛异常而退出时也删掉临时目录(契约文档第三十一节教训 35)
+atexit.register(shutil.rmtree, tmp, True)      # 中途抛异常而退出时也删掉临时目录(做法同契约文档第九章"CI"里的演练脚本)
 script = os.path.join(tmp, 'some_script.sh')
 open(script, 'w', encoding='utf-8', newline='\n').write('echo hi\n')
 r = run_vps(['vps.py', 'sh', script, 'ARG 1'], ['ok'], REMOTE_OUT, REMOTE_ERR)

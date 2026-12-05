@@ -72,7 +72,7 @@ MSYS_NO_PATHCONV=1 wsl -u root python3 tests/tools/rehearse_sync.py   /mnt/<盘>
 python -I tests/tools/selftest_vps_streams.py
 ```
 
-每次推送时 CI 也会跑它。改了 `tools/vps.py`、`tools/publish_piles.py`、`tools/sync_server.py` 或 `tools/publish_apk.py` 之后要跑一遍（契约文档第三十三节）。
+每次推送时 CI 也会跑它。改了 `tools/vps.py`、`tools/publish_piles.py`、`tools/sync_server.py` 或 `tools/publish_apk.py` 之后要跑一遍（约定见契约文档第八章“程序的输出”；起因的经过见 `docs/事故经过摘录.md`）。
 
 ## fixtures/ —— 测试用的样本（不入库）
 
