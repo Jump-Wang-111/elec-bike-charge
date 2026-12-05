@@ -1,25 +1,36 @@
 #!/usr/bin/env python3
-"""自检: tools/vps.py 的输出约定, 和 tools/publish_piles.py 按这个约定读服务器上的名单(2026-12-05)。不连服务器、不联网。
+"""自检: tools/vps.py 的输出约定, 和调用它的三个工具怎么读它的输出(2026-12-05)。不连服务器、不联网。
 
 约定: vps.py 的标准输出里只有远程命令(脚本)的标准输出; 它自己的提示(第几次没连上、已上传、已下载)、它自己的出错信息、
-远程命令的标准错误, 都在标准错误里。调用它的程序把标准输出当成数据。
+远程命令的标准错误, 都在标准错误里。把输出当成数据的程序(发布名单的工具)只读标准输出。
 起因: 2026-12-05 发布名单, 第一次连接正好超时, "第 1 次没有连上"的提示当时打在标准输出里、排在数据的最前面,
 发布名单的工具把标准输出和标准错误合在一起当成 JSON 解析, 报了一个并不存在的"名单不合格"(契约文档第三十三节)。
 
 做法: 把 paramiko、本机配置(local_config)、time.sleep 换成假的, 直接运行 vps.py 里的 main();
-发布名单的工具用一个假的 vps.py(子进程, 不连服务器)把只核对、发布、发布前核对不通过三条路径各走一遍。
+三个工具都用一个假的 vps.py(子进程, 不连服务器): 它按被要求执行的内容给出那一步的输出, 提示可以写在标准错误里(现在的做法),
+也可以写在标准输出里、排在数据的最前面(改之前的做法)。部署工具的 git 状态(现在的提交、文件清单)也换成固定的。
 情境:
   vps.py
     1 第一次连接超时、第二次连上: 标准输出和远程的标准输出逐字相同; 重试的提示、远程的标准错误都在标准错误里
     2 密码被拒: 退出码 2, 标准输出是空的, 只连了一次, 没有等
     3 一直连不上: 退出码 3, 标准输出是空的, 一共试了 CONNECT_TRIES 次
     4 sh: 脚本上传到 /tmp/evcharge_<脚本名>, 参数原样传给它; 等待时输出的点写到远程的标准错误; 脚本的标准输出原样回到本地标准输出
-  publish_piles.py
+  publish_piles.py(把输出当成数据, 只读标准输出)
     5 假的 vps.py 在标准错误里写提示、在标准输出里给服务器上的旧名单: 只核对时列出新增的那一台, 不报不合格
     6 同上, 加上 --run: 读名单、建目录、上传、服务器上核对、替换, 顺序对, 打印了回滚命令, 退出码 0
     7 服务器上核对不通过(STOP): 没有发布, 上传的文件被删掉(最后一步是 rm), 退出码 1
     8 假的 vps.py 把提示写进了标准输出(改之前的做法): 如实报"名单不合格"——调用的一方只能靠标准输出干净,
       所以情境 1 必须成立
+  sync_server.py(两个流合在一起读, 只认两种固定样子的行: 制表符分成三段的报告行、RESULT=…)
+    9  只核对: 内容不同 1 个、属主不对 1 个、各个服务的状态, 都照着报告读出来
+    10 同上, 提示排在数据的最前面(改之前的做法): 读出来的结果相同
+    11 --run: 核对、建目录、上传、换入四步都走到, 以 RESULT=OK 判定完成, 打印了回滚命令, 退出码 0
+    12 --run, 换入没有成(RESULT=FAILED, 退出码 1): 如实报"同步没有完成", 打印了回滚命令, 退出码 1
+  publish_apk.py(两个流合在一起读, 只认"当前: …(版本号 N)"和"   签名证书 …"两行)
+    13 问服务器上现在的发布, 提示在标准错误里: 读出版本号和签名证书的指纹
+    14 同上, 提示排在数据的最前面(改之前的做法): 读出的和第 13 项相同(没有当成"还没有发布过")
+    15 服务器上还没有发布过: (0, '')
+    16 问的时候出错(退出码不是 0): 报"问不到服务器上现在的发布"
 用法(在项目根目录, Windows 和 Linux 都能跑): python -I tests/tools/selftest_vps_streams.py
 退出码: 0 全部通过; 1 有没通过的
 """
@@ -40,7 +51,9 @@ TOOLS = os.path.join(ROOT, 'tools')
 sys.path.insert(0, TOOLS)
 sys.path.insert(0, os.path.join(ROOT, 'server'))
 import piles_rules  # noqa: E402
-import publish_piles as pp  # noqa: E402   (有 main 保护: 只定义函数)
+import publish_apk as pa  # noqa: E402    (有 main 保护: 只定义函数)
+import publish_piles as pp  # noqa: E402   (同上)
+import sync_server as ss  # noqa: E402    (同上)
 
 n = bad = 0
 
@@ -235,13 +248,15 @@ mode = os.environ.get('EV_FAKE_VPS_MODE', 'stderr')          # stderr: 提示写
 NOTICE = '[第 1 次没有连上(还没有发出密码), 4 秒后再试]\n'
 if cmd == 'sh':
     body = open(sys.argv[2], encoding='utf-8').read()
-    step = 'show' if 'cat "$1"' in body else 'check' if 'sha256sum' in body else 'publish' if 'mv -f' in body else 'unknown'
+    base = os.path.basename(sys.argv[2])      # 部署工具上传的脚本叫 sync_report_<随机>.sh、sync_run_<随机>.sh
+    step = ('sync_report' if base.startswith('sync_report_') else 'sync_run' if base.startswith('sync_run_') else
+            'show' if 'cat "$1"' in body else 'check' if 'sha256sum' in body else 'publish' if 'mv -f' in body else 'unknown')
 elif cmd == 'run':
     step = 'run ' + ' '.join(sys.argv[2:]).split()[0]
 else:
     step = cmd
 open(log, 'a', encoding='utf-8').write(step + '\n')
-out = b''
+out, err, code = b'', b'', 0
 if step == 'show':
     out = open(os.environ['EV_FAKE_VPS_LIVE'], 'rb').read()
 elif step == 'check':
@@ -252,14 +267,34 @@ elif step == 'check':
 elif step == 'publish':
     out = ('GET /piles: 2 台, 版本 0123456789abcdef, 和新名单一致\n旧的名单备份在 /opt/evcharge/school_piles.json.bak-X\n'
            '回滚: cp -p /opt/evcharge/school_piles.json.bak-X /opt/evcharge/school_piles.json\n').encode('utf-8')
+elif step == 'sync_report':
+    # 样子和 report_script 打印的相同: 状态<TAB>相对路径<TAB>说明, 最后是各个服务的状态。远程命令在标准错误里说了一句话
+    out = ('SAME\ttoken_store.py\t\nDIFF\tREADME.md\t\nSAME\tpush_token.py\t属主 mitm:mitm, 应当 root:root\n'
+           'UNITLINK\tsystemd/token_store.service\t已链接\nUNITLINK\tsystemd/evcharge-renew.timer\t已链接\n'
+           '-- 服务(上次换令牌 383 秒前):\n   token_store                   active\n   evcharge-renew.timer          active\n').encode('utf-8')
+    err = b'SomethingIsWrong: from the remote command\n'
+elif step == 'sync_run':
+    if os.environ.get('EV_FAKE_VPS_FAIL_RUN'):
+        out, code = 'RESULT=FAILED 校验值不对\n'.encode('utf-8'), 1
+    else:
+        out = ('换入 1 个, 只改属主或权限 1 个\n这一次换入的文件不涉及正在运行的服务, 不用重启\nRESULT=OK\n').encode('utf-8')
+elif step == 'run python3':      # 发布 App 的工具问服务器上现在的发布, 样子和 app_release.py 的 show 相同
+    if os.environ.get('EV_FAKE_VPS_FAIL_SHOW'):
+        err, code = b'Traceback (most recent call last): app_release.py crashed\n', 1
+    elif os.environ.get('EV_FAKE_VPS_NO_RELEASE'):
+        out = '当前发布: 还没有发布过\n目录里的安装包: 无\n'.encode('utf-8')
+    else:
+        out = ('当前: 1.3.4 (版本号 10), 18234567 字节, 发布于 2026-12-04T20:00:00+08:00\n   文件 evcharge-10.apk\n   SHA-256 %s\n'
+               '   签名证书 %s\n   更新内容: 测试用的假发布\n目录里的安装包: evcharge-10.apk\n' % ('c' * 64, 'd' * 64)).encode('utf-8')
 if mode == 'stdout':
     sys.stdout.buffer.write(NOTICE.encode('utf-8'))     # 改之前: 连接重试的提示排在数据的最前面
 if cmd == 'sh':
     sys.stdout.buffer.write(b'\n')            # 真的 vps.py 在脚本输出之前先换一行
 sys.stdout.buffer.write(out)
-sys.stderr.buffer.write(NOTICE.encode('utf-8') if mode == 'stderr' else b'')
+sys.stderr.buffer.write((NOTICE.encode('utf-8') if mode == 'stderr' else b'') + err)
 sys.stdout.buffer.flush()
 sys.stderr.buffer.flush()
+sys.exit(code)
 '''
 fake_vps = os.path.join(tmp, 'fake_vps.py')
 open(fake_vps, 'w', encoding='utf-8', newline='\n').write(FAKE_VPS)
@@ -271,17 +306,28 @@ log = os.path.join(tmp, 'calls.log')
 for path, data in ((live, OLD), (new, NEW)):
     open(path, 'w', encoding='utf-8').write(json.dumps(data, ensure_ascii=False))
 saved_vps = pp.VPS
+FAKE_ENV_KEYS = ('EV_FAKE_VPS_LOG', 'EV_FAKE_VPS_LIVE', 'EV_FAKE_VPS_MODE', 'EV_FAKE_VPS_FAIL_CHECK', 'EV_FAKE_VPS_FAIL_RUN',
+                 'EV_FAKE_VPS_FAIL_SHOW', 'EV_FAKE_VPS_NO_RELEASE')
+
+
+def set_env(**env):
+    """给假的 vps.py 的设置: 每次先清掉上一次留下的, 调用记录也从头记"""
+    for k in FAKE_ENV_KEYS:
+        os.environ.pop(k, None)
+    os.environ.update(env)
+    open(log, 'w').close()
+
+
+def fake_calls():
+    return [l for l in open(log, encoding='utf-8').read().split('\n') if l]
 
 
 def run_publish(argv, **env):
     """用假的 vps.py 运行发布名单的工具。返回 ((退出码, 标准输出, 标准错误), 假的 vps.py 被调用的各步)"""
     pp.VPS = fake_vps
-    for k in ('EV_FAKE_VPS_LOG', 'EV_FAKE_VPS_LIVE', 'EV_FAKE_VPS_MODE', 'EV_FAKE_VPS_FAIL_CHECK'):
-        os.environ.pop(k, None)
-    os.environ.update({'EV_FAKE_VPS_LOG': log, 'EV_FAKE_VPS_LIVE': live}, **env)
-    open(log, 'w').close()
+    set_env(EV_FAKE_VPS_LOG=log, EV_FAKE_VPS_LIVE=live, **env)
     try:
-        return capture(pp.main, argv), [l for l in open(log, encoding='utf-8').read().split('\n') if l]
+        return capture(pp.main, argv), fake_calls()
     finally:
         pp.VPS = saved_vps
 
@@ -305,6 +351,86 @@ ok(calls == ['show', 'run mkdir', 'put', 'check', 'run rm'], '7 上传的文件�
 # 8 提示写进了标准输出(改之前的做法)
 r, calls = run_publish(['publish_piles.py', new], EV_FAKE_VPS_MODE='stdout')
 ok(r[0] == 1 and '服务器上现在的名单读不出来或不合格' in r[1], '8 提示混进标准输出时如实报不合格(所以情境 1 必须成立)', show(r))
+
+# ---------------------------------------------------------------- 另外两个调用 vps.py 的工具(两个流合在一起读)
+# sync_server.py 和 publish_apk.py 没有改: 它们把两个流合在一起, 但不把整段文字当成数据, 只找固定样子的行。
+# 下面核对: 提示、远程命令的标准错误混在里面时(排在数据的前面或后面), 它们读出来的结果不变。
+sync_tools = os.path.join(tmp, 'sync_tools')         # 里面只有一份假的 vps.py: 部署工具到自己所在的目录里找它
+os.mkdir(sync_tools)
+open(os.path.join(sync_tools, 'vps.py'), 'w', encoding='utf-8', newline='\n').write(FAKE_VPS)
+SS_REAL = ss.HERE, ss.git_state, ss.manifest
+ENTRIES = [('README.md', 'a' * 64, 0o644), ('push_token.py', 'b' * 64, 0o644)]      # 假的文件清单(不读真的 git)
+
+
+def run_sync(argv, **env):
+    """用假的 vps.py、假的 git 状态运行部署工具的 main()。返回 ((退出码, 标准输出, 标准错误), 假的 vps.py 被调用的各步)"""
+    ss.HERE, ss.git_state, ss.manifest = sync_tools, (lambda: ('abc1234', False, '')), (lambda: list(ENTRIES))
+    set_env(EV_FAKE_VPS_LOG=log, **env)
+    try:
+        return capture(ss.main, argv), fake_calls()
+    finally:
+        ss.HERE, ss.git_state, ss.manifest = SS_REAL
+
+
+def report_read_right(out):
+    """部署工具的输出里, 假的报告的各项是不是都读对了"""
+    return all(s in out for s in (
+        '一致 1 个; 内容不同 1 个', '内容不同: README.md', '属主或权限不对: push_token.py(属主 mitm:mitm, 应当 root:root)',
+        '单元文件: 共 2 个, 从 /etc/systemd/system 链接到 /opt/evcharge/systemd/ 的 2 个',
+        '-- 服务(上次换令牌 383 秒前):', 'evcharge-renew.timer          active'))
+
+
+# 9 部署工具只核对
+r, c = run_sync(['sync_server.py'])
+ok(r[0] == 1 and report_read_right(r[1]) and NOTICE in r[1] and 'SomethingIsWrong' in r[1]
+   and '结论: 不一致。只核对了, 没有改动' in r[1], '9 部署工具只核对(提示和远程的标准错误排在数据后面): 报告的各项都读对了', show(r))
+ok(c == ['sync_report'], '9 只核对时只在服务器上运行了核对脚本', repr(c))
+
+# 10 同上, 提示排在数据的最前面
+r, c = run_sync(['sync_server.py'], EV_FAKE_VPS_MODE='stdout')
+ok(r[0] == 1 and report_read_right(r[1]) and '结论: 不一致。只核对了, 没有改动' in r[1],
+   '10 同上, 提示排在数据的最前面(改之前的做法): 读出来的结果相同', show(r))
+
+# 11 --run
+r, c = run_sync(['sync_server.py', '--run'], EV_FAKE_VPS_MODE='stdout')
+ok(r[0] == 0 and 'RESULT=OK' in r[1] and '同步完成: 备份在 /opt/evcharge/backup/sync-' in r[1]
+   and 'python -I tools/vps.py run "bash /opt/evcharge/backup/sync-' in r[1] and '/rollback.sh"' in r[1],
+   '11 部署工具 --run: 以 RESULT=OK 判定完成, 打印了回滚命令', show(r))
+ok(c == ['sync_report', 'run mkdir', 'mput', 'sync_run'], '11 顺序: 核对、建目录、上传、换入', repr(c))
+
+# 12 换入没有成
+r, c = run_sync(['sync_server.py', '--run'], EV_FAKE_VPS_MODE='stdout', EV_FAKE_VPS_FAIL_RUN='1')
+ok(r[0] == 1 and 'RESULT=FAILED' in r[1] and '同步没有完成(退出码 1)' in r[1] and '同步完成' not in r[1]
+   and '/rollback.sh"' in r[1], '12 换入没有成(RESULT=FAILED): 如实报"同步没有完成", 打印了回滚命令', show(r))
+
+# 13 - 16 发布 App 的工具问服务器上现在的发布
+saved_pa_vps = pa.VPS
+SIGNER = 'd' * 64
+
+
+def current_release(**env):
+    """用假的 vps.py 运行 publish_apk.py 的 current_release()。
+    返回 (它的结果; 它报错时是那个 PublishError, 假的 vps.py 被调用的各步)"""
+    pa.VPS = fake_vps
+    set_env(EV_FAKE_VPS_LOG=log, **env)
+    try:
+        res = pa.current_release()
+    except pa.PublishError as e:
+        res = e
+    finally:
+        pa.VPS = saved_pa_vps
+    return res, fake_calls()
+
+
+r, c = current_release()
+ok(r == (10, SIGNER), '13 提示和远程的标准错误排在数据后面: 读出版本号 10 和签名证书的指纹', repr(r))
+r, c = current_release(EV_FAKE_VPS_MODE='stdout')
+ok(r == (10, SIGNER) and c == ['run python3'], '14 提示排在数据的最前面(改之前的做法): 读出的相同, 没有当成"还没有发布过"', repr((r, c)))
+r, c = current_release(EV_FAKE_VPS_NO_RELEASE='1')
+ok(r == (0, ''), "15 服务器上还没有发布过: (0, '')", repr((r, c)))
+r, c = current_release(EV_FAKE_VPS_FAIL_SHOW='1')
+ok(isinstance(r, pa.PublishError) and '问不到服务器上现在的发布(vps.py 退出码 1)' in str(r),
+   '16 问的时候出错(退出码不是 0): 报"问不到服务器上现在的发布"', repr((r, c)))
 
 print('自检: %d 项, 没通过 %d 项' % (n, bad))
 sys.exit(1 if bad else 0)

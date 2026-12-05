@@ -18,7 +18,7 @@ mitmproxy 把小程序发往平台的连接接到本机）。公开这部分代�
 | `access_key.py` | 从同目录的 `secrets.json` 读访问密钥（文件不在或没有这一项：只允许本机访问；不是合法的 JSON：报错） |
 | `piles_rules.py` | 全校名单 `school_piles.json` 的规则（编号、名称、坐标范围、排序），发布工具和令牌服务用同一份 |
 | `platform_addr.py` | 从同目录的 `platform.json` 读平台的接口地址（平台换过一次域名，所以统一写在这一个文件里，所有脚本都读它） |
-| `school_piles.json` | 全校充电桩的名单（56 台）。加桩或改坐标时改这个文件，再用 `tools/publish_piles.py` 发布 |
+| `school_piles.json` | 全校充电桩的名单（有多少台以这个文件为准，文档里不写死）。加桩或改坐标时改这个文件，再用 `tools/publish_piles.py` 发布 |
 | `fixes_tool.py` | 查看、删除现场记录的桩位置（令牌服务把记录存在 `fixes.json`） |
 | `app_release.py` | App 更新包的发布工具（看当前版本、退回上一版、撤掉发布），本机的 `tools/publish_apk.py` 平时会调用它 |
 

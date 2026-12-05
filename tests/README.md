@@ -49,7 +49,7 @@ python -I tests/server/test_server.py            # 启动（加 --fresh 先清�
 `home.py` / `school.py` / `home_del.py` / `home_rename.py` 做首页和全校页的排序测试、删除、改名。
 adb 的位置从 `android/local.properties` 读，截图存到 `shots/`（不入库）。
 
-## tools/ —— 部署工具的演练
+## tools/ —— 部署工具的演练和连接工具的自检
 
 `tools/sync_server.py` 生成的服务器脚本，在这里用临时目录和假的命令（`fake_cmds.py`：systemctl、curl、ss、journalctl、iptables）
 真的运行一遍：换入、回滚、各种失败下的自动回滚、不在安全窗口时等待。
@@ -61,6 +61,18 @@ MSYS_NO_PATHCONV=1 wsl -u root python3 tests/tools/rehearse_sync.py   /mnt/<盘>
 ```
 
 每次推送时 CI（ubuntu，`sudo`）也会跑这个演练。改了 `tools/sync_server.py` 之后要跑一遍：本机的语法检查抓不到"做到一半出错"这类问题。
+
+`selftest_vps_streams.py` 核对 `tools/vps.py` 的输出约定：标准输出里只有远程命令的标准输出，连接工具自己的提示（第一次没连上、已上传……）
+和远程命令的标准错误都在标准错误。连接模块换成假的，模拟第一次连接超时、密码被拒、一直连不上；再用一个假的 `vps.py` 把调用它的三个工具
+各走一遍：发布名单的工具（只核对、发布、服务器上核对不通过），部署工具（只核对、`--run`、换入没有成），发布 App 的工具（问服务器上现在的发布）。
+后两个工具是把两个流合在一起读的，自检核对提示排在数据的前面或后面时它们读出的结果都不变。
+不连服务器，不用 root，Windows 和 Linux 都能跑：
+
+```
+python -I tests/tools/selftest_vps_streams.py
+```
+
+每次推送时 CI 也会跑它。改了 `tools/vps.py`、`tools/publish_piles.py`、`tools/sync_server.py` 或 `tools/publish_apk.py` 之后要跑一遍（契约文档第三十三节）。
 
 ## fixtures/ —— 测试用的样本（不入库）
 
