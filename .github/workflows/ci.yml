@@ -55,7 +55,7 @@ jobs:
           # 它的 v4 默认值里也去掉了 tools)。这里只写 platform-tools: 构建要用的平台(android-35)和构建工具(34.0.0)不在这里列,
           # 由 Android Gradle 插件按 build.gradle.kts 自己装, 这一步负责接受许可——版本只在 Gradle 文件里写一处
           packages: 'platform-tools'
-      # 仓库里没有地图瓦片包(README"构建 App"): 这一步只确认代码能构建, 构建出来的包里没有离线地图, 不是可以发布的包
+      # 仓库里没有地图瓦片包(README"构建"): 这一步只确认代码能构建, 构建出来的包里没有离线地图, 不是可以发布的包
       - name: 用 Gradle Wrapper 构建
         working-directory: android
         run: ./gradlew --no-daemon :app:assembleDebug
