@@ -1,47 +1,46 @@
 # 车充安充电桩平台 API 逆向文档
 
-> 2026-11-19 通过解密微信小程序包(wxapkg) + 进程内存分析获得，已实测验证。
+> 2026-11-19 通过解密微信小程序包（wxapkg）+ 进程内存分析获得，已实测验证。
 
 ## 基础信息
 
-- API基地址: 小程序 58 号版本(2026-11-28)起是 `https://cdamini.99cda.com/cda-mini-program/`；此前是 `https://mini.99cda.com/cda-mini-program/`
-  - 两个域名背后是同一套接口、同一套令牌(2026-11-30 实测: 在新域名换到的令牌经旧域名查询返回 `code=00`)。旧域名什么时候停掉不知道
-  - 地址会变。服务器端把它写在 `/opt/evcharge/platform.json` 一处，所有脚本运行时读它；续期截不到令牌时会自动读最新小程序包里的地址并更新它(见契约文档第二十二节)
-  - 小程序包里的位置: `globalData.serverUrl`，形如 `serverUrl:"https://…/cda-mini-program/"`，整个包里只出现一次
-- 运营商: 车充安（北京充电安科技）99cda.com，客服 400-679-7099
-- 本校运营商ID: `100664`（车充安自营平台）
-- 二维码格式: `http://wx.99cda.com/cda-wx/wb.do?w=gh_9221e49e6f4a&q=<16位设备号>`
-  - `w` = 公众号原始ID（wxecf1092ada6e3515）
+- API基地址：小程序 58 号版本（2026-11-28）起是 `https://cdamini.99cda.com/cda-mini-program/`；此前是 `https://mini.99cda.com/cda-mini-program/`
+  - 两个域名背后是同一套接口、同一套令牌（2026-11-30 实测：在新域名换到的令牌，用旧域名查询返回 `code=00`）。旧域名什么时候停掉不知道
+  - 地址会变。服务器端把它写在 `/opt/evcharge/platform.json` 一处，所有脚本运行时读它；续期截不到令牌时会自动读最新小程序包里的地址并更新它（见契约文档第二十二节）
+  - 小程序包里的位置：`globalData.serverUrl`，形如 `serverUrl:"https://…/cda-mini-program/"`，整个包里只出现一次
+- 运营商：车充安（北京充电安科技）99cda.com，客服 400-679-7099
+- 本校运营商ID：`100664`（车充安自营平台）
+- 二维码格式：`http://wx.99cda.com/cda-wx/wb.do?w=gh_9221e49e6f4a&q=<16位设备号>`
+  - `w` = 公众号的原始 ID（固定值 `gh_9221e49e6f4a`）
   - `q` = 设备号（如 0400000000013703）
-  - **`c=<16位插口号>`** = 单个插口的码，桩上每个插口贴一个（2026-12-02 实测）。小程序包里 `parseWbDoParams`：`q` → `qrCodeType=device`，
-    `c` → `qrCodeType=channel`，都调 `getChargingBikeByQrCode.do`，回答里都有 `GID`、`operatorId`（插口码还带 `channelNo`）。
-    按 `device` 去查插口码，平台回 400"设备未注册"。App 和令牌服务的代理接口 2026-12-02 时只认 `q=`。
-  - 扫码流程: wb.do → 微信OAuth静默授权 → H5(chargingBike.do) → 拉起小程序
+  - **`c=<16位插口号>`** = 单个插口的码，桩上每个插口贴一个（2026-12-02 实测）。小程序包里 `parseWbDoParams`：`q` 对应 `qrCodeType=device`，
+    `c` 对应 `qrCodeType=channel`，都调 `getChargingBikeByQrCode.do`，返回里都有 `GID`、`operatorId`（插口码还带 `channelNo`）。
+    按 `device` 查插口码，平台返回 400“设备未注册”。App 和令牌服务的代理接口 2026-12-02 起两种都认（见下面“自己搭的令牌服务给 App 的接口”）。
+  - 扫码流程：wb.do → 微信OAuth静默授权 → H5（chargingBike.do） → 拉起小程序
 
 ## 鉴权
 
-所有请求:
-- Header: `authorization: <令牌>`, `Content-Type: application/x-www-form-urlencoded`
-- Body公共参数: `openId=<用户openid>` (+`operatorId`、`timestamp`视接口)
+所有请求：
+- Header：`authorization: <令牌>`，`Content-Type: application/x-www-form-urlencoded`
+- Body公共参数：`openId=<用户openid>`（另加 `operatorId`、`timestamp`，看具体接口）
 
-令牌来源（无法绕过微信）:
+令牌来源（无法绕过微信）：
 1. 小程序启动时 `wx.login()` → code → `userAuthorization.do` → 返回 `{openId, authorization}`
-2. **openId 与 authorization 成对校验**，必须一起使用
-3. **服务器端令牌硬性有效期 = 30分钟**（2026-11-19实测: 持续轮询下+28分钟存活、+30分钟死亡；
-   客户端的"15天缓存"只是乐观缓存，到期小程序自己静默重登）
-4. 令牌形如 16字节base64（22 位加结尾的两个等号），登录响应JSON中`=`会被转义为
-   `\u003d`，且authorization关键字可能被二进制字节切断——提取时按
-   "base64+\u003d指纹"和"authorization+近距base64"两种特征抓取（见token_server.py）
-5. 提取方法: 电脑微信打开小程序后，扫描 WeChatAppEx.exe 进程内存（当时的脚本 token_server.py，已删除；
-   已实现全自动: 杀旧实例→generateScheme.do生成启动链接→拉起小程序→前台保活→内存扫描→验证）
-   → **2026-11-23 起已弃用**。令牌改由服务器拦截小程序的换令牌响应(userAuthorization.do)获得，
+2. **openId 和 authorization 成对校验**，必须一起用
+3. **服务器端令牌硬性有效期 = 30分钟**（2026-11-19实测：持续轮询下+28分钟有效、+30分钟失效；
+   客户端的“15天缓存”只是乐观缓存，到期小程序自己静默重登）
+4. 令牌形如 16字节base64（22 位加结尾的两个等号），登录响应JSON里 `=` 会转义成 `\u003d`，
+   而且二进制字节可能把authorization关键字切断。
+   提取时按“base64+\u003d指纹”和“authorization+近距base64”两种特征抓取
+5. 提取方法：电脑微信打开小程序后，扫描 WeChatAppEx.exe 进程内存。当时的脚本 token_server.py 已删除，
+   当时已全自动：杀旧实例→generateScheme.do生成启动链接→拉起小程序→前台保活→内存扫描→验证。
+   **2026-11-23 起已弃用**。改由服务器拦截小程序的换令牌响应（userAuthorization.do）来拿令牌，
    见《事故复盘与机制契约.md》第十节。PC 推送器已停用。
 6. `generateScheme.do`（wx.99cda.com/cda-wx）免会话可用，是自动拉起小程序的关键
 
-令牌对的形状(2026-11-19 实测的样例早已过期, 这里不写真实值):
-- openId: `o` 开头共 28 位
-- authorization: 16 字节的 base64, 22 位加结尾的两个等号
-
+令牌对的形状（2026-11-19 实测的样例早已过期，这里不写真实值）：
+- openId：`o` 开头共 28 位
+- authorization：16 字节的 base64，22 位加结尾的两个等号
 ## 已验证接口
 
 ### 1. 设备号 → GID
@@ -60,7 +59,7 @@ openId=...&operatorId=100664&timestamp=<ms>&GID=FFFF000102078890
     "channelMap":{"1":{"channelStatus":"C","chargedTime":33.6,"startChargeTime":1795061094175,...},...},
     "rateList":[...],"balance":...}}
 ```
-channelStatus: I=空闲 C=充电中 O=已完成 D=未启用 E/P=启动(中)
+channelStatus：I=空闲 C=充电中 O=已完成 D=未启用 E/P=启动（中）
 
 ### 3. 单通道状态
 ```
@@ -77,60 +76,53 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
      "lat":39.955513,"lng":116.318756,"distance":128.0,"allChannel":10,"freeChannel":9,
      "deviceStatus":"...","operatorId":100664,"defaultFlag":1}, ...]}}
 ```
-- **`latitudeAndLongitude` 实际是 `"经度,纬度"`**，与参数名、以及小程序代码里的写法(纬度在前)都相反。
-  按"纬度,经度"传，接口对北京返回空(2026-11-23 对照实验确认)。
-- 只能按"中心点+半径"查，不能按 GID 单查；跨运营商返回，operatorId 不起过滤作用。
-- **很慢**，处理时间与返回条数成正比(服务器直连平台测)：100 条 3.5s、500 条 18s、
+- **`latitudeAndLongitude` 实际是 `"经度,纬度"`**，和参数名、小程序代码里的写法（纬度在前）都相反。
+  按“纬度,经度”传，接口对北京返回空（2026-11-23 对照实验确认）。
+- 只能按“中心点+半径”查，不能按 GID 单查；跨运营商返回，operatorId 不起过滤作用。
+- **很慢**，处理时间和返回条数成正比（服务器直连平台测）：100 条 3.5s、500 条 18s、
   1867 条 52s、5000 条网关 504。所以不要从手机端直接拉全表。
-- 坐标是 GCJ-02。2026-11-24 补充核实(做"按距离排序"时): 小程序用 `wx.getLocation({type:"gcj02"})` 取位置并和设备坐标画在同一张地图上, 用 `wx.openLocation` 打开设备坐标; 8 台名称带建筑的设备与 OpenStreetMap 上的同名建筑比较, 按 GCJ-02 理解近(195~536 米), 按 WGS-84 理解远(462~1030 米)。安卓系统给的位置是 WGS-84, 在北京与 GCJ-02 相差约 140 米(南北)、520 米(东西), App 先换算再算距离。
-- **坐标本身不准**(2026-11-25 用户到现场查看后核实): 学校的 52 台里, 23 台的坐标在魏公村路以南(不在理工校园里),
-  其中 18 台落在北京外国语大学内; 名称能对上 OpenStreetMap 建筑的 14 台, 坐标离那栋楼 84~485 米。
-  **平台只有这一套坐标**: `getNearDevice.do` 每台只有 lat、lng 两个位置字段, 其它接口
-  (`getNearbySite.do`、`getDeviceAndChannelsBySite.do`、`getChargingBikeByQrCode.do`) 都没有设备的第二套坐标。
-  OpenStreetMap、百度地图、高德地图、腾讯地图的地点库里都没有这些桩(高德以学校为中心 1 公里内的 20 处充电地点全在校外;
-  百度、高德只有校园外的电动汽车充电站; 百度全北京名字带"车充安"的地点只有 2 处, 都不在理工)。车充安官网也没有公开的站点地图。
-  `address` 是按这个坐标反查出来的高德格式地址, 坐标错了它跟着错。
-  2026-11-26 把这些坐标原样输进高德核对过: 52 台里只有 3 台离高德上同名的楼不到 100 米, 18 台的坐标落在北京外国语大学里,
-  27 台明显不对(做法和数据见《事故复盘与机制契约.md》第十七节"直接用高德核对平台的坐标")。
-  `distance` 字段和 App 的"按距离排序"都是按这个登记坐标算的。详见《事故复盘与机制契约.md》第十七节。
+- 坐标是 GCJ-02。2026-11-24 补充核实（做“按距离排序”时）：小程序用 `wx.getLocation({type:"gcj02"})` 取位置，和设备坐标画在同一张地图上，用 `wx.openLocation` 打开设备坐标；8 台名称带建筑的设备和 OpenStreetMap 上的同名建筑比较，按 GCJ-02 理解近（195~536 米），按 WGS-84 理解远（462~1030 米）。安卓系统给的位置是 WGS-84，在北京和 GCJ-02 相差约 140 米（南北）、520 米（东西），App 先换算再算距离。
+- **坐标本身不准**（2026-11-25 用户到现场查看后核实）：2026-11-24 时学校的 52 台里，23 台的坐标在魏公村路以南（不在理工校园里），其中 18 台落在北京外国语大学内；
+  2026-11-26 用高德核对，52 台里只有 3 台离高德上同名的楼不到 100 米，27 台明显不对。平台只有这一套坐标（其他接口都没有设备的第二套坐标），
+  OpenStreetMap 和各家地图的地点库里也都没有这些桩。`address` 是按这个坐标反查出来的高德格式地址，坐标错了它跟着错；
+  `distance` 字段和 App 的“按距离排序”都是按这个登记坐标算的。做法和数据见《事故复盘与机制契约.md》第十七节。
 - 以学校中心 10km 计共 1867 台，全部有坐标。
-- 场地级坐标：`getNearbySite.do`(参数相同) → `data.sites[]`：
-  siteNo / siteName / siteCoordinate("经度,纬度") / siteLocation / distance / acChargeNum / dcChargeNum / idleNum / sitePhoto1~3 等。
-  场地是汽车充电站: 学校周边 1.5 公里 7 处, 学校的 52 台不在任何场地下(名字叫"北京理工大学"的那处充电桩数量为 0,
-  用它的 siteNo 查设备返回 400"场地信息不存在")。
-- `getDeviceAndChannelsBySite.do`(siteNo) → `data.xfDeviceList[]`: 场地内设备的资料(deviceNo、registerTime、
-  firmwareVersion、operatorName、lastHeartTime 等), 没有经纬度。
+- 场地级坐标：`getNearbySite.do`（参数相同）→ `data.sites[]`：
+  siteNo / siteName / siteCoordinate（“经度,纬度”） / siteLocation / distance / acChargeNum / dcChargeNum / idleNum / sitePhoto1~3 等。
+  场地是汽车充电站：学校周边 1.5 公里有 7 处，学校的 52 台不在任何场地下（名字叫“北京理工大学”的那处充电桩数量为 0，
+  用它的 siteNo 查设备返回 400“场地信息不存在”）。
+- `getDeviceAndChannelsBySite.do`（siteNo）→ `data.xfDeviceList[]`：场地内设备的资料（deviceNo、registerTime、
+  firmwareVersion、operatorName、lastHeartTime 等），没有经纬度。
 - App 点位置按钮时用服务器上的整表：令牌服务提供 `GET /devices?key=&gids=G1,G2`，只返回指定 GID 的
-  lat/lng/address/name（约 1KB）。不带 gids 时返回整张表（388KB）。服务器 `evcharge-devices.timer`
-  每 2 小时拉一次全表，存 `/opt/evcharge/data/devices.json`（2026-12-03 的目录迁移之前在 `/opt/mitm/data/`）。App 把列表里所有还缺坐标的桩的 GID 放进一次请求，
-  取到后存进桩记录，之后不再联网。
-  位置表拉取脚本每一页请求前会重新读令牌：平台发出新令牌时上一个令牌立即作废（2026-11-24 复盘确认）。
+  lat/lng/address/name（约 1KB）；不带 gids 时返回整张表（388KB）。
+  服务器 `evcharge-devices.timer` 每 2 小时拉一次全表，存 `/opt/evcharge/data/devices.json`（2026-12-03 目录迁移之前在 `/opt/mitm/data/`）。
+  App 把列表里所有还缺坐标的桩的 GID 放进一次请求，取到后存进桩记录，之后不再联网。
+  位置表拉取脚本每一页请求前都会重新读令牌：平台发出新令牌时，上一个令牌立即作废（2026-11-24 复盘确认）。
 - App 内的离线地图用的是高德瓦片，也是 GCJ-02，所以这些坐标在地图上直接标注、不做坐标转换
   （地图的机制和验证记录见 `事故复盘与机制契约.md` 第十一节）。
 
-**2026-11-24 补充（做"全校充电桩"页时实测）**
+**2026-11-24 补充（做“全校充电桩”页时实测）**
 - 小范围查询很快，App 的全校页直接用这个接口取概况：中心 `116.316,39.960`、半径 1500 米 → 83 台、28KB、
   2.7~3.8 秒（服务器上和普通网络各测过多次），返回里包含其他运营商和周边小区的设备，由 App 按自己的名单筛选。
-- 学校的桩共 52 台（名称含"理工"、坐标在校园范围内、运营商 100664），分布在 31 个不同的坐标点上。
+- 2026-11-24 时学校的桩共 52 台（名称含“理工”、坐标在校园范围内、运营商 100664），分布在 31 个不同的坐标点上。
   52 台全部属于运营商 100664。
-- **接口不返回所有设备**：例如 FFFF000102075629（光电院教学楼北侧）不在返回里。原因未知。
-- **没有设备号字段**。附近设备、单台状态两个接口都只有 GID，设备号只存在于桩上的二维码里。
+- **接口不返回所有设备**：例如 FFFF000102075629（光电院教学楼北侧）不在返回里。原因没有查明（2026-12-02 又查过，以学校为中心 50 公里内也没有它，见《事故复盘与机制契约.md》第二十七节）。
+- **没有设备号字段**。附近设备、单台状态两个接口都只有 GID，设备号只在桩上的二维码里。
 - `operatorId` 是数字（如 `100664`），不是字符串；按文本比较前要先转成文本。
-- `deviceName` 可能带首尾空格，可能含运营商的备注（"（烧了）""（注：设备以拆）""脱机"）。
-- **离线的设备没有 `allChannel`、`freeChannel`**（`deviceStatus` 为"离线"）。
+- `deviceName` 可能带首尾空格，可能含运营商的备注（“（烧了）”“（注：设备以拆）”“脱机”）。
+- **离线的设备没有 `allChannel`、`freeChannel`**（`deviceStatus` 为“离线”）。
 - **`freeChannel` 是实时的**：下午对学校的 52 台连续查询，相隔约 7 秒的两次查询之间有 0~4 台的空闲数发生变化，
-  也有设备在两次查询之间变成离线。所以两次查询的空闲数对不上，先看两次查询隔了多久。
-- `deviceStatus` 为"离线"的设备，用 `chargingBike.do` 查会返回 400 "设备处于离线状态!"。
-  另有一台 `deviceStatus` 为"在线"的设备返回 400 "该设备不支持计量模式"（`data` 里带着 `channelMap`）。
+  也有设备在两次查询之间变成离线。所以两次查询的空闲数对不上时，先看两次查询隔了多久。
+- `deviceStatus` 为“离线”的设备，用 `chargingBike.do` 查会返回 400 “设备处于离线状态!”。
+  另有一台 `deviceStatus` 为“在线”的设备返回 400 “该设备不支持计量模式”（`data` 里带着 `channelMap`）。
 - `chargingBike.do` 成功时 `data` 的字段：GID、balance、channelMap、chargeOption、chargeType、companyName、
-  deviceModel、deviceName、payType、rateList、serviceTelphone、siteName（值都是"默认场地"）、unitAmount 等。
+  deviceModel、deviceName、payType、rateList、serviceTelphone、siteName（值都是“默认场地”）、unitAmount 等。
 
 ### 5. 其他可用
-- `getOperatorInfo.do` (operatorId=100664) → 运营商信息
-- `getDeviceAndChannelsBySite.do` (siteNo=...) → 场地设备+通道
-- `userMainPage.do` (openId) → 当前用户信息与登录的运营商；带 wechatNo 时对已注册用户也返回 400 "用户未注册"
-- 完整接口清单见 `mp/wx4585a754e4a51df5/` 反编译源码（约70个.do）
-
+- `getOperatorInfo.do`（operatorId=100664）→ 运营商信息
+- `getDeviceAndChannelsBySite.do`（siteNo=...）→ 场地设备+通道
+- `userMainPage.do`（openId）→ 当前用户信息和登录的运营商；带 wechatNo 时对已注册用户也返回 400 “用户未注册”
+- 完整接口清单在反编译出来的小程序源码里（约 70 个 .do；反编译产物不入库）
 ## 自己搭的令牌服务给 App 的接口（不是充电平台的）
 地址在 App 的设置里填，形如 `http://主机:端口/?key=密钥`。每个来源地址每分钟最多 60 个请求，所有接口共用。
 从 2026-11-30 起服务支持保持连接（HTTP/1.1，空闲 65 秒后由服务器关掉），同一个服务器的几个请求可以走同一条连接。
@@ -151,26 +143,26 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 
 全校名单接口（2026-12-02 起部署，1.3.1 的 App 用）的规则：
 - 名单文件是 `/opt/evcharge/school_piles.json`，仓库里的正本是 `server/school_piles.json`，用 `tools/publish_piles.py` 发布（替换文件，不用重启服务）。
-- `version` 是名单文件内容的 SHA-256。请求带 `If-None-Match: "<version>"` 而名单没有变时回 304（没有正文）。
-- 文件不存在、读不出来或核对不过时回 503，`msg` 里写明原因，不拿旧名单顶替。403 密钥不对；计入限速；不逐条记日志。
+- `version` 是名单文件内容的 SHA-256。请求带 `If-None-Match: "<version>"` 且名单没有变时回 304（没有正文）。
+- 文件不存在、读不出来或核对不过时回 503，`msg` 里写明原因，不拿旧名单顶替。密钥不对回 403；计入限速；不逐条记日志。
 - 名单的规则（`server/piles_rules.py`，服务、发布工具、自检共用这一份）：UTF-8 的 JSON 数组，1–300 项，按名称排序；
   每项恰好五个字段 `gid`（16 位大写十六进制，不重复）、`name`（非空、无首尾空格、最多 60 字）、`lat`、`lng`（数字，且在校园范围内：
   纬度 39.9535–39.9668、经度 116.3080–116.3240）、`address`（可为空，最多 200 字）。
-- 平台的"附近设备"查询不返回学校所有的桩，名单不能靠它自动生成（契约文档第二十六节）。
+- 平台的“附近设备”查询不返回学校所有的桩，名单不能靠它自动生成（契约文档第二十六节）。
 
 代理接口（2026-11-30 起部署，1.3.0 的 App 用）的规则：
 - 只开放上面三个只读接口。App 只带业务字段；`openId`、`timestamp` 由服务器填，令牌不经过 App。
-- 应答 `{ok: true, tokenAge, cached, platform}`。只要平台给了回答就是 HTTP 200，平台的 `code` 原样放在 `platform` 里。
+- 返回 `{ok: true, tokenAge, cached, platform}`。只要平台给了回答就是 HTTP 200，平台的 `code` 原样放在 `platform` 里。
   `cached` 只在概况接口上有值：这次用的平台回答是几秒前取的（刚取的是 0.0）。
 - 错误：400 字段不合格（`msg` 里写哪一个）；403 密钥不对；404 没有这个接口；413 请求体超过 4 KB；
   503 服务器读不到平台的接口地址，或者还没有令牌；502 没问成平台（原因在 `msg` 里，服务器已经立刻重试过一次）。
-- 服务器向平台问的时候：没问成立刻用同一个令牌再问一次；平台回 `02` 而这期间令牌换了，用新令牌再问一次。各最多一次。
-- 全校页概况：服务器向平台查"学校中心 1.5 公里内"，再只留下 `gids` 里的设备。平台的原样回答最多留 10 秒，期间所有人共用。
+- 服务器向平台问的时候：没问成立刻用同一个令牌再问一次；平台回 `02` 且这期间令牌换了，用新令牌再问一次。各最多一次。
+- 全校页概况：服务器向平台查“学校中心 1.5 公里内”，再只留下 `gids` 里的设备。平台的原样回答最多留 10 秒，期间所有人共用。
   实测从外面问：第一次 3.5–3.9 秒（平台那个接口慢），10 秒内再问 45 毫秒；单桩实时状态 0.45–0.65 秒。
-- **概况补查**（2026-12-02 起；现在在 `server/token_store.py` 里）：平台的"附近设备"按设备登记的坐标筛选，坐标登记错了或没登记的设备不在回答里。
-  每次概况向平台重新问的时候，服务器对"名单上有、回答里没有"的编号逐台调单桩状态接口（同时问），换算成和附近设备一样的几项并进回答：
+- **概况补查**（2026-12-02 起；现在在 `server/token_store.py` 里）：平台的“附近设备”按设备登记的坐标筛选，坐标登记错了或没登记的设备不在回答里。
+  每次概况重新问平台时，服务器对“名单上有、回答里没有”的编号逐台调单桩状态接口（同时问），换算成和附近设备一样的几项并进回答：
   `GID`、`deviceName`、`allChannel`、`freeChannel`、`deviceStatus`，另带 `byId: true`。空闲数只数状态是 `I`（空闲）的插口
-  （2026-12-02 用 47 台在线的设备和平台自己的 `freeChannel` 逐台对过）；平台说"设备处于离线状态"的记为离线、没有插口数；
+  （2026-12-02 用 47 台在线的设备和平台自己的 `freeChannel` 逐台对过）；平台说“设备处于离线状态”的记为离线、没有插口数；
   别的回答和没问成的这一次不并进去（只计数 `byid_failed`），不拿旧的数字顶替。只返回汇总数，平台回答里的插口明细和用户编号不转给 App。
   单桩状态接口要带运营商编号，固定用 100664；一次最多补查 20 台；名单读不出来时不补查。补查的结果和附近的回答一起缓存 10 秒。
   实测从外面问：56 台（其中补查 4 台）第一次 3.4–4.3 秒，10 秒内再问 51–135 毫秒。
@@ -181,7 +173,7 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 
 `/fix` 的检查和分组规则、存储、维护工具见《事故复盘与机制契约.md》第十八节。
 `/app` 两个接口的内容、发布和撤掉的命令见第十九节。
-平台自己的接口里设备的坐标只有 `getNearDevice.do` 返回的那一套（见上面"设备位置"一节），这些接口不改变它：
+平台自己的接口里设备的坐标只有 `getNearDevice.do` 返回的那一套（见上面“设备位置”一节），这些接口不改变它：
 有现场记录的桩由 App 改用记录的位置。
 
 ## 本校已验证设备
@@ -197,39 +189,11 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
 
 - `00` = 成功
 - `02` = 用户令牌校验失败（令牌过期/不配对）
-- `400` = 业务拒绝，原因看 msg。实测见过：缺参数；"用户不存在或已注销"（账号未在平台注册）；
-  "用户未注册，请用微信扫一扫扫码注册"（userMainPage.do 带 wechatNo）；"附近没有充电设备"
+- `400` = 业务拒绝，原因看 msg。实测见过：缺参数；“用户不存在或已注销”（账号未在平台注册）；
+  “用户未注册，请用微信扫一扫扫码注册”（userMainPage.do 带 wechatNo）；“附近没有充电设备”
 - `500` = 系统异常（如code换openid失败）
 
 ## 相关文件
 
-目录的说明见各目录的 README（[server](../server/README.md)、[tests](../tests/README.md)、[research](../research/README.md)）。
-2026-12-03 之前服务器端是"原稿加补丁、每个功能一个部署脚本"，那些补丁和部署脚本已经删掉（历史里有）；
-下面列的是现在的文件。
-
-**服务器端**（`server/`，和服务器上的 `/opt/evcharge/` 一一对应）
-
-- `server/token_store.py` - 令牌服务本身：本文档里的全部接口都在这一个文件里（部署用 `tools/sync_server.py`）
-- `server/fetch_devices.py` - 服务器定时任务用的位置表拉取脚本（每页请求前重读令牌）；`server/selftest_fetch_devices.py` 是它的本地回归
-- `server/piles_rules.py`、`server/school_piles.json` - 全校名单的规则和正本；`tools/publish_piles.py` 发布到服务器
-- `server/verify_capture.py` - 在服务器上验证接到的令牌：用它实际查一次充电桩状态，并确认令牌服务里就是这一对（输出打码）
-- `tools/dump_nearby.sh`、`tools/gen_school_piles.py` - 在服务器上向平台查一次学校周边的设备，和仓库里的名单比较
-- `tools/measure_proxy.py` - 从本机经公网实测代理接口（只读）
-
-**本机测试**（`tests/`）
-
-- `tests/server/test_server.py` - 本机的测试用令牌服务：仓库 `server/` 的令牌服务原样摆进临时目录，同一个进程里带一个模拟的充电桩平台
-  （`mock_platform.py`：只实现 App 用到的三个接口，可以按控制文件制造故障，记录收到的每个请求）
-- `tests/server/fault_proxy.py` - 夹在模拟器和测试服务之间的转发器，按控制文件让请求失败（502/503/504/429、断开、挂着不回、截断、拒绝连接）
-- `tests/app/retry_test.py`、`qr_test.py`、`real_server_test.py`、`real_update_test.py`、`real_scan_test.py` - 模拟器上的各项测试
-  （重试规则和全校名单、扫码添加、对真实服务器的端到端、App 内更新），见 tests/README.md
-
-**调研**（`research/`）
-
-- `research/qr/decode_qr.py` - 充电桩照片里的二维码解码
-- `research/miniprogram/wxapkg_tool.py` - 电脑版微信小程序包的解密、解包工具（AES-256-CBC + wxid 倒数第二个字节的 XOR）；
-  `wxapkg_pack.py` 反过来打包。小程序的反编译产物、抓来的响应在 `research/data/`（不入库）
-- `research/coordinates/` - 桩坐标的核对：坐标系换算的比对（`check_gcj.py`）、距离公式的比对（`dist_check.py`）、
-  用 OpenStreetMap 和高德的数据核对平台给的桩坐标（`osm_*.py`、`amap_piles.py`、`pairs.py`）、从离线瓦片包拼地图并标出桩的位置
-  （`pos_map.py`、`tiles.py`、`marks.py`）。其中 `check_gcj.py`、`pairs.py`、`dist_check.py` 需要第三方实现，下载方法写在脚本开头
-
+目录的说明见各目录的 README：[server](../server/README.md)、[tests](../tests/README.md)、[research](../research/README.md)。
+本文档里的全部接口都在 `server/token_store.py` 一个文件里；部署用 `tools/sync_server.py`。2026-12-03 之前服务器端是“原稿加补丁、每个功能一个部署脚本”，那些补丁和部署脚本已经删掉（历史里有）。

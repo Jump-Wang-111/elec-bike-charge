@@ -1,11 +1,11 @@
 # server/
 
 服务器端的全部文件。**这个目录和服务器上的 `/opt/evcharge/` 一一对应**：这里的相对路径就是服务器上的相对路径。
-入库的文件两边逐字节相同（用 `tools/sync_server.py` 核对和同步）；只在服务器上才有的文件（密钥、数据、证书、虚拟环境、安装包、备份）
-被忽略名单挡在仓库之外，位置相同。
+入库的文件两边逐字节相同（用 `tools/sync_server.py` 核对和同步）；只在服务器上才有的文件（密钥、数据、证书、虚拟环境、安装包、备份），
+忽略名单把它们排除在仓库之外，位置相同。
 
-服务器端不是克隆下来就能跑的：它依赖一个登录了微信小号、能打开"车充安"小程序的环境（Linux 版微信跑在虚拟显示上，
-mitmproxy 把小程序发往平台的连接接到本机）。公开这部分代码是为了让整套机制可以对照代码阅读。
+服务器端不是克隆下来就能跑的：它依赖一个登录了微信小号、能打开“车充安”小程序的环境（Linux 版微信跑在虚拟显示上，
+mitmproxy 把小程序发往平台的连接接到本机）。公开这部分代码，是为了方便对照代码阅读整套机制。
 每个功能的设计、实测数据和事故在 [`docs/事故复盘与机制契约.md`](../docs/事故复盘与机制契约.md)，接口在 [`docs/API文档.md`](../docs/API文档.md)。
 
 ## 文件
@@ -14,25 +14,25 @@ mitmproxy 把小程序发往平台的连接接到本机）。公开这部分代�
 
 | 文件 | 作用 |
 |---|---|
-| `token_store.py` | 令牌仓库：接收推送的令牌，给 App 提供令牌、代理查询充电平台、全校名单、现场记录的位置、App 的更新包。每个请求都要带访问密钥 |
+| `token_store.py` | 令牌仓库：接收推送的令牌，给 App 提供令牌、全校名单、现场记录的位置和 App 的更新包，并代理查询充电平台。每个请求都要带访问密钥 |
 | `access_key.py` | 从同目录的 `secrets.json` 读访问密钥（文件不在或没有这一项：只允许本机访问；不是合法的 JSON：报错） |
 | `piles_rules.py` | 全校名单 `school_piles.json` 的规则（编号、名称、坐标范围、排序），发布工具和令牌服务用同一份 |
-| `platform_addr.py` | 从同目录的 `platform.json` 读平台的接口地址（平台换过一次域名，所以写在一个所有脚本都读的文件里） |
-| `school_piles.json` | 全校充电桩的名单（56 台）。加桩、改坐标改这个文件，再用 `tools/publish_piles.py` 发布 |
+| `platform_addr.py` | 从同目录的 `platform.json` 读平台的接口地址（平台换过一次域名，所以统一写在这一个文件里，所有脚本都读它） |
+| `school_piles.json` | 全校充电桩的名单（56 台）。加桩或改坐标时改这个文件，再用 `tools/publish_piles.py` 发布 |
 | `fixes_tool.py` | 查看、删除现场记录的桩位置（令牌服务把记录存在 `fixes.json`） |
-| `app_release.py` | App 更新包的发布工具（看当前版本、退回上一版、撤掉发布），平时由本机的 `tools/publish_apk.py` 调用 |
+| `app_release.py` | App 更新包的发布工具（看当前版本、退回上一版、撤掉发布），本机的 `tools/publish_apk.py` 平时会调用它 |
 
 **续期**（平台的令牌有效期不长，每 20 分钟换一次）
 
 | 文件 | 作用 |
 |---|---|
-| `renew.py` | 续期控制器（`evcharge-renew.timer` 每 20 分钟触发 `evcharge-renew.service`）：让小程序重新登录，新令牌由代理接到并推送；失败后马上重试，三次都失败发邮件通知，并区分"本机断网"和"真的故障" |
+| `renew.py` | 续期控制器（`evcharge-renew.timer` 每 20 分钟触发 `evcharge-renew.service`）：让小程序重新登录，代理接到新令牌并推送；失败后马上再试一次，还失败就等 60 秒再试一次，三次都失败就发邮件通知，并区分“本机断网”和“真的故障” |
 | `capture.py` | mitmproxy 脚本（`evcharge-mitm.service`，以 mitm 用户运行 `venv/bin/mitmdump`）：从小程序的登录响应里接到新令牌，验证可用后推送 |
 | `push_token.py` | 把令牌推送给令牌服务，并确认令牌服务确实存下了它 |
-| `poke.sh`、`find_mp_icon.py` | 在虚拟显示上点开充电小程序（找图标、搜索、点进去），`renew.py` 调用 |
+| `poke.sh`、`find_mp_icon.py` | 在虚拟显示上点开充电小程序（找图标、搜索、点进去），`renew.py` 会调用它们 |
 | `wechat_keepalive.sh` | 微信掉线自愈的登录环节（`evcharge-wechat-keepalive.timer` 每 10 分钟检查一次） |
-| `netcheck.py` | 本机的连通性检查（以 mitm 用户运行），区分"本机断网"和"平台不可达" |
-| `platform_check.py` | 读出服务器上当前安装的小程序用的接口地址，和配置比；变了就改配置、重装拦截规则 |
+| `netcheck.py` | 本机的连通性检查（以 mitm 用户运行），区分“本机断网”和“平台不可达” |
+| `platform_check.py` | 读出服务器上当前安装的小程序用的接口地址，和配置对比；变了就改配置并重装拦截规则 |
 | `iptables.sh` | 把本机发往平台 443 的连接重定向到 mitmproxy（8080），并禁止 mitm 用户的程序去连 8080（`evcharge-redirect.service`） |
 | `notify.py` | 发通知邮件，账号在同目录的 `notify.json`（仅 root 可读） |
 | `verify_capture.py` | 验证接到的令牌：用它实际查一次充电桩状态，并确认令牌服务里就是这一对。输出打码 |
@@ -47,9 +47,9 @@ mitmproxy 把小程序发往平台的连接接到本机）。公开这部分代�
 
 | 文件 | 作用 |
 |---|---|
-| `selftest_token_store.py` | 令牌服务：原有接口、现场记录、App 更新、保持连接、代理接口、全校名单、概况补查（269 项） |
-| `selftest_renew.py` | 续期控制器、平台地址检查（69 项） |
-| `selftest_fetch_devices.py` | 位置表拉取对令牌的处理（19 项） |
+| `selftest_token_store.py` | 令牌服务：原有接口、现场记录、App 更新、保持连接、代理接口、全校名单、概况补查 |
+| `selftest_renew.py` | 续期控制器、平台地址检查 |
+| `selftest_fetch_devices.py` | 位置表拉取对令牌的处理 |
 | `selftest_push.py` | 推送令牌、抓取脚本的推送部分、续期控制器接上真实的推送（只能在 Linux 上运行） |
 | `selftest.py` | `find_mp_icon.py` 在各种界面截图上的定位结果（截图在 `tests/fixtures/`，不入库，所以别人克隆下来跑不了这一项） |
 
@@ -79,9 +79,9 @@ mitmproxy 把小程序发往平台的连接接到本机）。公开这部分代�
 
 | 要做的事 | 命令 |
 |---|---|
-| 改了 `server/` 里的文件之后部署 | `python -I tools/sync_server.py`（只核对）→ `--run`（同步、备份、重启并检查、不通过自动回滚） |
+| 改了 `server/` 里的文件之后部署 | `python -I tools/sync_server.py`（只核对）→ `--run`（同步、备份、重启并检查，不通过就自动回滚） |
 | 发布新版本的 App | `python -I tools/publish_apk.py <安装包> --notes "更新内容"` |
 | 发布全校名单 | `python -I tools/publish_piles.py`（只核对）→ 加 `--run` |
 | 在服务器上执行一条命令 | `python -I tools/vps.py run "<命令>"` |
 
-`sync_server.py` 只部署已提交的文件；哪些改动要重启哪个服务、健康检查的内容、回滚的做法在它的说明里，也在契约文档第三十节"部署工具"。
+`sync_server.py` 只部署已提交的文件；哪些改动要重启哪个服务、健康检查的内容、回滚的做法在它的说明里，也在契约文档第三十节“部署工具”。
