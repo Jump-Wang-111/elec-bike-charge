@@ -15,6 +15,9 @@ android/tools/
 # 本机的 SDK 路径、签名密钥的路径(仓库里有 android/local.properties.example 模板)
 android/local.properties
 .zcode/
+# 构建出来的安装包: 交付用的、GitHub Release 用的(tools/build_release_apk.py 生成, 带它的校验值和构建说明)
+*.apk
+dist/
 
 # ---------- 密钥、密码、令牌: 永远不入库 ----------
 # 本机工具用的凭据: SSH 的地址/端口/用户名/密码/主机密钥指纹, 令牌服务密钥, 公网中转地址(config/secrets.example.json 是模板)

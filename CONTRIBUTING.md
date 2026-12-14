@@ -99,6 +99,7 @@ CI 通过、有人评审之后再合并。报告问题时，在仓库的 issue �
   脚本判断错了，照着编的假命令发现不了。
 - 自检和演练不许在 `/tmp` 里留下东西。
 - 新增一个机制时，同时加上它的自检或演练。
+- 不带离线地图的安装包（放进 GitHub Release 的那一种）要跑 `tests/app/release_smoke.py`：点“查看位置”不闪退，页面写明“这个安装包里没有离线地图”。回归测试里的“查看地图”默认地图在，所以这一项要单独跑。
 
 ## 文档
 
@@ -137,7 +138,24 @@ CI 通过、有人评审之后再合并。报告问题时，在仓库的 issue �
    上传之后让服务器再核对一遍大小和 SHA-256，对得上才启用。
 6. 给这个提交打标签，名字是 `v` 加版本名（例如 `v1.3.4`）。
 7. 在 `CHANGELOG.md` 里写这一版的改动。
-8. GitHub Release 附上安装包和它的 SHA-256。Release 里的安装包是从干净克隆里构建的，不含离线地图。
+8. GitHub Release 附上安装包和它的 SHA-256。这个安装包不带离线地图（仓库里没有瓦片包），用下面的命令从干净克隆里构建并核对。
+   `--tested` 后面是第 4 步测过的那个包：
+
+   ```
+   python -I tools/build_release_apk.py v<版本名> --tested <测过的安装包>
+   ```
+
+   产物在 `dist/release-<版本名>/`：`evcharge-<版本名>.apk`、它的 `.sha256`、构建说明 `BUILD.txt`，以及和测过的包的比较结果 `compare.txt`。
+   比较结果里，条目的差别应当只有离线地图那一个文件，dex 逐行相同。
+   这个包和测过的包不是同一个文件，放进 Release 之前要在模拟器上再测它。先装上它，服务器地址用 `tests/app/set_real_relay.py` 指向真实服务器，然后：
+
+   ```
+   python -I tests/app/real_server_test.py
+   python -I tests/app/release_smoke.py
+   python -I tests/app/regress.py crashes
+   ```
+
+   测过的那一个文件才是放进 Release 的。
 
 ### 服务端
 

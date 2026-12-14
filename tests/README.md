@@ -32,6 +32,7 @@ python -I tests/server/test_server.py            # 启动（加 --fresh 先清�
 | `retry_test.py` | 测试 App 1.3.0 的"查询全部经由服务器"和重试规则：用 `fault_proxy.py` 制造各种失败，核对卡片上的文字、重试次数和原因 |
 | `qr_test.py`、`qr_images.py` | 扫码添加充电桩：设备码、插口码、重复添加、平台不认识、不是充电桩的二维码等；测试图片由 `qr_images.py` 生成（链接格式和平台桩上贴的相同），另有一张真实的面板照片（在 `fixtures/`，不入库；没有时这一项写"跳过"） |
 | `regress.py` | 回归：把原有的几项功能各走一遍（首页、全校页、按距离排序、记录位置），并在最终的包上核对崩溃日志 |
+| `release_smoke.py` | 给不带离线地图的安装包用（放进 GitHub Release 的那一种，用 `tools/build_release_apk.py` 构建）：点“查看位置”不闪退，页面写明“这个安装包里没有离线地图”。回归里的“查看地图”默认地图在，所以这一项单独跑 |
 | `collect_fix.py`、`expect_fix.py`、`cmp_sort.py` | 全校页"按距离排序"的核对：读出 App 显示的顺序，和独立计算的结果逐行比对 |
 | `locate.py`、`post.py` | "记录位置"的辅助：在记录页面上点"开始定位"后推模拟位置；不经过 App 直接往测试服务传一条现场记录 |
 | `cut_proxy.py` | 测 App 内更新下载用的断线转发器：在指定字节数后掐断连接、头几次拒绝连接，验证断点续传和重试（单独运行，`--cut`、`--fail-first`） |
