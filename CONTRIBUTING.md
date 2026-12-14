@@ -1,0 +1,163 @@
+# 贡献指南
+
+欢迎给这个项目报告问题、提改进建议、改代码和文档。项目由安卓 App 和服务端两个组件组成。
+
+## 先了解项目
+
+仓库主要分为下面几个目录：
+
+- `android/`：安卓 App，使用 Kotlin 和 Jetpack Compose。
+- `server/`：服务端，使用 Python。它和服务器上的 `/opt/evcharge/` 一一对应。
+- `tools/`：本机上用的工具，包括连接服务器、部署、发布和公开前的密钥检查。
+- `tests/`：测试代码和演练脚本。
+- `research/`：调研用的脚本。
+- `docs/`：项目文档。
+
+每个机制怎么做的、怎么验证的、做事要守的规矩，都在 `docs/事故复盘与机制契约.md`。改一块代码之前，先读它对应的那一章。
+
+## 开发环境
+
+App 要用 JDK 17 和 Android SDK（`compileSdk 35`）。Gradle 用仓库自带的 Wrapper（8.9）。
+把 `android/local.properties.example` 复制成 `android/local.properties`，填上本机的 SDK 路径，然后构建：
+
+```
+cd android
+./gradlew :app:assembleDebug          # Windows: gradlew.bat :app:assembleDebug
+```
+
+离线地图的瓦片包不在仓库里，高德地图的使用条款不允许再分发。没有它也能构建，只是包里没有离线地图。
+App 的行为测试在模拟器上跑。测试在 `tests/app/`，说明见 `tests/README.md`。
+
+服务端和本机工具要用 Python 3.10 以上，自检和演练只用标准库。本机的两个工具有额外的依赖：
+
+- `tools/vps.py` 要装 `paramiko`。
+- `tools/make_setup_qr.py` 要装 `qrcode` 和 `pillow`。
+
+推送令牌的自检（`selftest_push.py`）和 `tests/tools/` 下的两个演练只能在 Linux 上运行，Windows 上用 WSL。
+
+## 提交之前
+
+在项目根目录运行下面这些命令：
+
+```
+python -I server/selftest_token_store.py
+python -I server/selftest_renew.py
+python -I server/selftest_fetch_devices.py
+python -I server/selftest_push.py
+python -I tools/check_paths.py
+python -I tests/tools/selftest_vps_streams.py
+python -I tools/check_public.py --staged
+```
+
+最后一条检查暂存的内容里有没有密钥、密码、内网地址这类不该公开的值。它只报告出现在哪个文件，不显示内容，退出码 0 才提交。
+它要读取本机的 `config/secrets.json`，没有的话照 `config/secrets.example.json` 复制一份、填上占位的值就能跑。
+
+改了 `tools/sync_server.py`，要再跑同步工具的演练（`tests/tools/rehearse_sync.py`）。
+改了 `server/setup/install.py`，要再跑安装脚本的演练（`tests/tools/rehearse_install.py`）。
+两个演练都要在 Linux 上以 root 运行。用法写在各自文件的开头和 `tests/README.md` 里。
+
+下面的东西不入库，完整名单和理由在 `.gitignore` 里：
+
+- 高德地图的瓦片包和生成它的脚本。
+- 密钥和密码，仓库里只留 `*.example.json` 模板。
+- 反编译的小程序代码和抓来的网页。
+- 安装包和构建产物。
+- 测试截图。
+
+提交说明用中文，写清楚改了什么、为什么改、验证到什么程度。
+
+## 合并请求和 CI
+
+在分支上改动，开 pull request。每次推送和每次 pull request 都会跑 CI（`.github/workflows/ci.yml`，GitHub 的 `ubuntu-24.04`），
+一共三个任务，都不连任何服务器：
+
+- 服务端自检：跑 `tools/check_paths.py`（核对脚本里按位置算出来的路径是不是都存在）和前面四个自检，
+  最后核对自检有没有在 `/tmp` 里留下东西。
+- App 构建：用 Gradle Wrapper 构建一次。仓库里没有瓦片包，这一步只说明代码能构建。
+- 部署工具演练：跑 `tests/tools/rehearse_sync.py`、`tests/tools/rehearse_install.py` 和 `tests/tools/selftest_vps_streams.py`。
+
+CI 通过、有人评审之后再合并。报告问题时，在仓库的 issue 里写清楚现象、怎么复现、用的是哪个版本。
+
+## 写代码时遵守的约定
+
+- 部署、发布、安装这一类脚本，不带参数只核对，带 `--run` 才真正执行。
+  执行前要备份，失败时自动回到之前的状态，并打印回滚命令。
+- 失败时要在输出里写清楚失败在哪一步、执行了哪条命令、命令输出了什么。
+  不用一层套一层的兜底，每一次成功和失败都要能解释清楚。退出码 0 表示成功，不是 0 时原因要在输出里。
+- 本机的工具把自己的提示和出错信息写到标准错误，标准输出只放数据。别人会把标准输出当数据解析。
+- 密钥不写在源码里。读密钥的文件不入库，仓库里放模板（`config/secrets.example.json`、`server/secrets.example.json` 等）。
+- 不在文档和代码里写死会变的数字，比如充电桩的台数。
+- 改了代码，之前测过的安装包就不算数了，要重新构建、重测、重新发布。
+  测过的包、交付的包、发布的包必须是同一个文件。
+
+## 测试
+
+- 服务端每个机制都有自检（`server/selftest_*.py`）。自检只用本机的回环地址和临时目录，不联网。
+- 部署和安装这一类脚本要有演练（`tests/tools/`）：把 `systemd`、`apt-get` 这些系统命令换成假的，
+  在临时目录里把脚本真的跑一遍，覆盖成功、各种失败、重新运行。
+- 假命令的回答要抄真实命令在目标机器上的输出，不要照着脚本里的判断编。
+  脚本判断错了，照着编的假命令发现不了。
+- 自检和演练不许在 `/tmp` 里留下东西。
+- 新增一个机制时，同时加上它的自检或演练。
+
+## 文档
+
+- 机制、实测数据、事故的教训、做事的规矩，记在 `docs/事故复盘与机制契约.md`。
+- 事故的经过和排查过程，记在 `docs/事故经过摘录.md`。
+- 服务端的接口，记在 `docs/API文档.md`。
+- 部署的做法，写在 `docs/服务端部署.md`。
+- 每个版本在 `CHANGELOG.md` 里记一条。
+- 语言直白，不用比喻，读者是第一次接触这个项目的人。
+
+## 发布（维护者）
+
+### App 的新版本
+
+1. 改版本号：改 `android/app/build.gradle.kts` 里的 `versionCode`（整数，每次发布加 1）和 `versionName`（给用户看的版本名）。
+   也能在构建时用 Gradle 属性 `evchargeVersionCode` 和 `evchargeVersionName` 传进来。
+2. 在一个只含入库内容的干净克隆里从头构建。签名要用一直用的那一把密钥
+   （在 `android/local.properties` 里用 `evcharge.debugKeystore` 指定，不在仓库里）。Android 只允许用同一把密钥签过的包覆盖安装。
+3. 核对安装包：从包里读版本号，核对签名证书的指纹。同一个源码每次构建出来的安装包 SHA-256 都不同，不能直接比校验值。
+   要用下面的命令证明两个包是同一个程序：
+
+   ```
+   python -I tools/compare_apk.py <新构建的安装包> <测过的安装包>
+   ```
+
+4. 在模拟器上跑 `tests/app/` 里的测试。回归测试是 `tests/app/regress.py`。
+   测试用的包、最后交付的包、发布到服务器上的包必须是同一个文件。
+5. 发布到服务器（App 内更新靠它）：
+
+   ```
+   python -I tools/publish_apk.py <安装包> --notes "更新内容"
+   ```
+
+   这个工具在本机核对包名、版本号和签名，并计算大小和 SHA-256。包名必须是 `com.jumpwang.evcharge`，
+   版本号必须比服务器上现在发布的大。
+   上传之后让服务器再核对一遍大小和 SHA-256，对得上才启用。
+6. 给这个提交打标签，名字是 `v` 加版本名（例如 `v1.3.4`）。
+7. 在 `CHANGELOG.md` 里写这一版的改动。
+8. GitHub Release 附上安装包和它的 SHA-256。Release 里的安装包是从干净克隆里构建的，不含离线地图。
+
+### 服务端
+
+先提交改动。然后在本机的项目根目录运行：
+
+```
+python -I tools/sync_server.py
+python -I tools/sync_server.py --run
+```
+
+第一条只核对，第二条才同步。同步会备份、等安全窗口、换入文件、重启受影响的服务并检查，不通过就回滚。
+做法和回滚命令见 `docs/服务端部署.md` 的“更新服务端”。
+
+### 全校名单
+
+名单在 `server/school_piles.json`。改完之后运行：
+
+```
+python -I tools/publish_piles.py
+python -I tools/publish_piles.py --run
+```
+
+第一条只核对并和服务器上现在的名单比较，第二条才发布。发布之后装了 App 的人下次打开就能拿到新名单，不用发新版本。
