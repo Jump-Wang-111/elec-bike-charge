@@ -42,6 +42,9 @@
 - 新增 `CONTRIBUTING.md`（开发环境、提交之前的检查、CI、写代码的约定、测试、文档、三种发布流程）、`SECURITY.md`（私下报告的途径、范围、已知的限制）和 `LICENSE`（MIT）（2026-12-14）
 - `server/README.md`（2026-12-14）：开头改成指向安装脚本和部署文档，文件表里加上 `setup/install.py`；一处旧节号改成章名
 - 新增 `tools/build_release_apk.py`（从干净克隆里构建放进 GitHub Release 的、不带离线地图的安装包，并核对包名、版本、签名）和 `tests/app/release_smoke.py`（2026-12-14）。用它们构建了 1.3.4 的 Release 包，在模拟器上测过，还没有发布（契约文档第八章“发新版本的 App”）
+- 推送之前照 CI 的步骤在干净的克隆里跑了一遍（2026-12-14）：同步演练和安装脚本演练在 Ubuntu 上以 root 跑通过；
+  `selftest_token_store.py` 里的时间项在 WSL 里因为那台虚拟机的系统时钟走快而间歇没通过，在 Windows 上五遍全过。
+  契约文档第十章“检查和 CI”加了一条：WSL 里时间项没通过，先量时钟（App 和服务器的行为没有变化）
 
 ## [1.3.4] - 2026-12-04
 
