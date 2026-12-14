@@ -53,9 +53,11 @@ case "$*" in
   *evcharge-devices*) echo "wrote data/devices.json: 100 台有坐标 (接口共返回 100 条), 384742 bytes" ;;
 esac
 exit 0''',
+    # iptables 的两条回答是线上 iptables -S OUTPUT 的原文(2026-12-14 核对过): xtables-nft-multi 1.8.7 把匹配模块的写法重排
+    # (--dport 前面带 -m tcp、用户写成编号), 拒绝的规则结尾是 --reject-with …, 不是 REJECT。之前这里是照着脚本里的检查编的
     'iptables': r'''case "$*" in
-  "-S OUTPUT") echo "-A OUTPUT -p tcp --dport 8080 -m owner --uid-owner mitm -m comment --comment evcharge-mitm -j REJECT" ;;
-  "-t nat -S OUTPUT") echo "-A OUTPUT -d 203.0.113.7 -p tcp --dport 443 -m comment --comment evcharge-mitm -j REDIRECT --to-ports 8080" ;;
+  "-S OUTPUT") echo "-A OUTPUT -p tcp -m tcp --dport 8080 -m owner --uid-owner 997 -m comment --comment evcharge-mitm -j REJECT --reject-with icmp-port-unreachable" ;;
+  "-t nat -S OUTPUT") echo "-A OUTPUT -d 203.0.113.7/32 -p tcp -m tcp --dport 443 -m owner ! --uid-owner 997 -m comment --comment evcharge-mitm -j REDIRECT --to-ports 8080" ;;
 esac''',
 }
 

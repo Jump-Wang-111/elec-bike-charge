@@ -49,7 +49,7 @@ python -I tests/server/test_server.py            # 启动（加 --fresh 先清�
 `home.py` / `school.py` / `home_del.py` / `home_rename.py` 做首页和全校页的排序测试、删除、改名。
 adb 的位置从 `android/local.properties` 读，截图存到 `shots/`（不入库）。
 
-## tools/ —— 部署工具的演练和连接工具的自检
+## tools/ —— 部署工具和安装脚本的演练、连接工具的自检
 
 `tools/sync_server.py` 生成的服务器脚本，在这里用临时目录和假的命令（`fake_cmds.py`：systemctl、curl、ss、journalctl、iptables）
 真的运行一遍：换入、回滚、各种失败下的自动回滚、不在安全窗口时等待。
@@ -61,6 +61,22 @@ MSYS_NO_PATHCONV=1 wsl -u root python3 tests/tools/rehearse_sync.py   /mnt/<盘>
 ```
 
 每次推送时 CI（ubuntu，`sudo`）也会跑这个演练。改了 `tools/sync_server.py` 之后要跑一遍：本机的语法检查抓不到"做到一半出错"这类问题。
+
+`rehearse_install.py` 演练服务端安装脚本 `server/setup/install.py`（用法见 `docs/服务端部署.md`）。它不往 PATH 里放假命令，
+而是把安装脚本里“执行命令的那一层”整个换成假的（在 Python 里直接替换）：apt-get、useradd、systemctl、certutil 这些每一条调用都由演练回答并记录下来，
+回答不了的就报错，所以一条真的系统命令都不会运行。文件、目录、属主、权限、链接是真的，建在 `/tmp` 下的临时目录里。检查的情境：
+空机器上只核对；`--run` 按十二步的顺序装完；装完再运行一次不做任何改动；装完只核对；一开始就退出的三种情况；装系统包、装依赖、代理不生成证书、
+令牌服务不应答这四种中途失败（停下并写明之前做了哪些改动，排除之后从那一步继续）；已有的 `secrets.json` 不改、不显示；
+已经部署过的服务器上拒绝覆盖；系统不是 Ubuntu 22.04；已经在但不对的东西不去“修”；证书库不存在时先建后加，代理换了证书时先删后加。
+
+```
+git add server/setup            # 让安装脚本进入暂存区(git ls-files 才列得出它)
+git ls-files server > <临时文件>
+MSYS_NO_PATHCONV=1 wsl -u root python3 tests/tools/rehearse_install.py /mnt/<盘>/.../<项目根目录> <临时文件在 WSL 里的路径>
+```
+
+每次推送时 CI 也会跑它。改了 `server/setup/install.py` 之后要跑一遍：第一次跑的时候它抓出了安装脚本的五个问题，都是读代码没有看出来的
+（契约文档第八章“安装脚本”）。
 
 `selftest_vps_streams.py` 核对 `tools/vps.py` 的输出约定：标准输出里只有远程命令的标准输出，连接工具自己的提示（第一次没连上、已上传……）
 和远程命令的标准错误都在标准错误。连接模块换成假的，模拟第一次连接超时、密码被拒、一直连不上；再用一个假的 `vps.py` 把调用它的三个工具

@@ -1,4 +1,4 @@
-# 每次推送和每次拉取请求都跑: 服务器端的四个自检(之后核对 /tmp 里没有留下东西)、脚本里的路径核对、构建一次 App、演练部署工具。
+# 每次推送和每次拉取请求都跑: 服务器端的四个自检(之后核对 /tmp 里没有留下东西)、脚本里的路径核对、构建一次 App、演练部署工具和安装脚本。
 # 服务器端的脚本只用本机回环地址和临时目录; 演练用假的 systemctl 等命令, 不连任何服务器。
 name: CI
 
@@ -71,3 +71,6 @@ jobs:
           sudo python3 tests/tools/rehearse_sync.py "$PWD" /tmp/server_files.txt
       - name: 连接工具的输出约定，和调用它的三个工具（不连服务器）
         run: python3 -I tests/tools/selftest_vps_streams.py
+      - name: 安装脚本（十二步的顺序、中途停下、重新运行；不运行任何真的系统命令）
+        # server/setup/install.py 里"执行命令的那一层"在演练里整个换成假的, 文件和目录是真的(在 /tmp 下); 所以不会动 CI 机器上的用户、包和服务
+        run: sudo python3 tests/tools/rehearse_install.py "$PWD" /tmp/server_files.txt
