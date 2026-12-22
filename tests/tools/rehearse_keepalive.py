@@ -35,7 +35,6 @@ import tempfile
 sys.stdout.reconfigure(encoding='utf-8')
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, 'server'))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import wx_screen  # noqa: E402,F401
 
 SCRIPT = os.path.join(ROOT, 'server', 'wechat_keepalive.sh')

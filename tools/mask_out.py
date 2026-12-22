@@ -19,6 +19,7 @@
                   (evcharge-wechat-keepalive.timer、evcharge-mitm=active 都是这样的名字), 也不是"全大写的词用下划线连起来"的样子
                   (_NET_WM_WINDOW_TYPE_NORMAL, 每一段不超过 12 位);
                   带 / 的串里有 + 或 = 的, 或者大写、小写、数字都有的(像 base64)     <长随机串>
+                  (由普通的几段组成的路径不算: backup/sync-20261222-140041/rollback.sh、…/files/README.md)
      路径、文件名(包括带大写字母的, 例如 server/README.md)、单元名、时间戳、普通的词、脚本的结果代码(RESULT=login_requested)、
      "大小@位置"(292x396@494,201)这样的窗口位置保持原样。安装脚本打印的"微信 4.1.13.29"是版本号, 不当成地址。
   4. 做完再查一遍: 已知的值或它们的片段还留在结果里, 就不输出。
@@ -26,6 +27,7 @@
 只在标准错误里打印每一类换了几处, 不打印被换掉的内容。
 
 认不出来的: 不在凭据文件里、样子又不像机密的值(例如一个全是小写字母的密码); 被编码过的值; 7 位以内的片段。
+被编码过的值里, 全小写的 base64, 以及"斜杠前是小写加数字、斜杠后是全大写的词"的 base64(abcdefghij12/KLMNOPQRSTUV), 会被当成名字或路径而不换(后者是 2026-12-22 给路径放行时带进来的)。
 所以服务器的输出里不该出现机密, 靠的是产生输出的工具自己不打印; 这里是第二道。
 
 用法(在项目根目录):
@@ -52,6 +54,7 @@ SLASHY = re.compile(r'[A-Za-z0-9+/]{12,}={0,2}')
 EMAIL = re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+')            # 邮箱: @ 后面要带点(qq.com); "292x396@494,201" 这样的"大小@位置"不是邮箱
 KEEP = re.compile(r'^[A-Z]{2,12}=[a-z_]+$')                  # 脚本的结果代码: RESULT=login_requested、RESULT=no_weixin_window
 UPPER_NAME = re.compile(r'^_?[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$')   # 全大写、用下划线连起来的名字: _NET_WM_WINDOW_TYPE_NORMAL(X 窗口属性名, 2026-12-22 在服务器上见到)
+PLAIN_PART = re.compile(r'^(?:[a-z0-9]+(?:[-_.][a-z0-9]+)*|[A-Z]{1,12})$')   # 路径里普通的一段: 小写的名字(files、selftest_wx_screen.py、sync-20261222-140041)或者 README 这样的全大写的词
 WXID = re.compile(r'wxid_[\w-]+')
 IPV4 = re.compile(r'(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])')
 HEXCOLON = re.compile(r'(?<![0-9A-Fa-f:])[0-9A-Fa-f:]{4,}(?![0-9A-Fa-f:])')
@@ -158,7 +161,7 @@ def mask(text, values, frags, ports):
 
     def long2(m):                                   # 带 / 的: 路径里也会有大写字母(server/README.md), 所以只在像 base64 时才换
         s = m.group(0)                              # (有 + 或 =; 或者大写、小写、数字都有)
-        if '/' not in s or s.islower() or not ('+' in s or '=' in s or (re.search(r'[A-Z]', s) and re.search(r'[a-z]', s) and re.search(r'\d', s))):
+        if '/' not in s or s.islower() or all(PLAIN_PART.match(p) for p in s.split('/') if p):   # 开头、结尾的斜杠不算一段
             return s
         n['长随机串'] = n.get('长随机串', 0) + 1
         return '<长随机串>'
@@ -219,6 +222,8 @@ def selftest(report=None):
         ('x=' + 'qZ7' + '/Lm4Pn6Rb8Tc2Wf5Hg9jK', ['qZ7/Lm4Pn6Rb8Tc2Wf5Hg9jK']),      # 带 / 的 base64: 大写、小写、数字都有
         ('key ABCDEFGHIJKLMNOPQRST', ['ABCDEFGHIJKLMNOPQRST']),                   # 全大写但没有下划线的 20 位串: 不是名字, 照换
         ('key ABCDE_FGHIJ_KLMNOPQRSTUVW', ['ABCDE_FGHIJ_KLMNOPQRSTUVW']),           # 用下划线连起来, 但有一段 13 位(超过 12 位): 照换
+        ('x=abcdefgh12/IJKL5678', ['abcdefgh12/IJKL5678']),                         # 带 / 的: 斜杠前小写加数字、斜杠后大写加数字, 不是路径的样子, 照换
+        ('x=AbCd1234EfGh/IjKl90MnOpQr', ['AbCd1234EfGh/IjKl90MnOpQr']),             # 带 / 的 base64: 每一段里大小写和数字都有
     ]
     for line, secrets in gone:
         out, _ = mask(line, values, frags, ports)
@@ -246,6 +251,8 @@ def selftest(report=None):
         '_NET_WM_WINDOW_TYPE(ATOM) = _NET_WM_WINDOW_TYPE_NORMAL;WM_CLASS(STRING) = "com.tencent.wechatappex", "WeChatAppEx"',
         'RESULT=login_requested login_window=292x396@494,201 shot_bytes=10354',
         'RESULT=main_window_present (916x672)',
+        '/opt/evcharge/_sync/sync-20261222-140041/files/README.md',               # 2026-12-22 同步时这一段被当成 base64 换过
+        'python -I tools/vps.py run "bash /opt/evcharge/backup/sync-20261222-140041/rollback.sh"',
     ]
     for line in stay:
         out, _ = mask(line, values, frags, ports)
