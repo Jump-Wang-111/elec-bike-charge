@@ -15,7 +15,8 @@
        IPv4 地址(127.0.0.1、0.0.0.0 除外); 冒号在 3 个以上的十六进制串(IPv6、MAC 地址)   <地址略>
        敏感字段后面的值: token、openId、authorization、password、secret、key、sign 后面跟着 : 或 = 的那个值;
        "Bearer …"                                              <值略>
-       长的随机串: 20 位以上、由字母数字和 + = _ - 组成, 并且不是"小写的名字用 - _ . 连起来"的样子;
+       长的随机串: 20 位以上、由字母数字和 + = _ - 组成, 并且不是"小写的名字用 - _ . = 连起来"的样子
+                  (evcharge-wechat-keepalive.timer、evcharge-mitm=active 都是这样的名字);
                   带 / 的串里有 + 或 = 的, 或者大写、小写、数字都有的(像 base64)     <长随机串>
      路径、文件名(包括带大写字母的, 例如 server/README.md)、单元名、时间戳、普通的词保持原样。安装脚本打印的"微信 4.1.13.29"是版本号, 不当成地址。
   4. 做完再查一遍: 已知的值或它们的片段还留在结果里, 就不输出。
@@ -43,7 +44,7 @@ ROOT = os.path.dirname(HERE)                 # tools/ -> 项目根目录
 for stream in (sys.stdout, sys.stderr):
     stream.reconfigure(encoding='utf-8')
 
-NAME_LIKE = re.compile(r'^[a-z0-9]+(?:[-_.][a-z0-9]+)*$')            # 小写的名字: sync-20261222-113321、evcharge-renew.timer、mitmproxy-ca-cert.pem
+NAME_LIKE = re.compile(r'^[a-z0-9]+(?:[-_.=][a-z0-9]+)*$')           # 小写的名字: sync-20261222-113321、evcharge-renew.timer、mitmproxy-ca-cert.pem、evcharge-mitm=active
 TOKENISH = re.compile(r'[A-Za-z0-9+=_-]{20,}')
 SLASHY = re.compile(r'[A-Za-z0-9+/]{12,}={0,2}')
 EMAIL = re.compile(r'[\w.+-]+@[\w.-]+')
@@ -144,7 +145,7 @@ def mask(text, values, frags, ports):
 
     def long1(m):
         s = m.group(0)
-        if NAME_LIKE.match(s) and all(len(p) <= 12 for p in re.split(r'[-_.]', s)):
+        if NAME_LIKE.match(s) and all(len(p) <= 12 for p in re.split(r'[-_.=]', s)):
             return s
         n['长随机串'] = n.get('长随机串', 0) + 1
         return '<长随机串>'
@@ -233,6 +234,7 @@ def selftest(report=None):
         '访问密钥 32 位(没有显示), root:mitm 640',
         '换入 README.md CHANGELOG.md LICENSE, /opt/evcharge/README.md 一致',
         'server/README.md 里相对于 server/ 的 data/',
+        'evcharge-mitm=active evcharge-redirect=active token_store=active',
     ]
     for line in stay:
         out, _ = mask(line, values, frags, ports)
