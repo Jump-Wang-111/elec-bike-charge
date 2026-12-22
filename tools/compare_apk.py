@@ -9,13 +9,18 @@
 所以这里的比较分三层:
   1. 安装包里的条目(文件名、每个条目的内容): 逐个比; 不同的条目列出来
   2. 内容不同的 classes*.dex: 用 SDK 里的 dexdump 反汇编, 只去掉每条指令在文件里的偏移再逐行比 —— 指令的字节、方法里的地址、
-     方法/字段/字符串的索引、常量、行号表、字段初值全都保留着比
+     方法/字段/字符串的索引、常量、行号表、字段初值全都保留着比。按行对不上时再按类对齐(把每个类单独比): 类的集合一样、每个类逐行一样才算一样;
+     有差别的类逐个列出来(2026-12-22 之前这一层只按行配对, 中间差一行后面就全对不上, 报出来的数是虚高的)
   3. 字符串表: 每一项都比; 以 ~~~ 开头的不同只报告"哈希表不同"和有几项不同, 别的字符串不同则原样列出来
-结论"是同一个程序"= 条目内容不同之处只有 classes*.dex, 而这些 dex 第 2 层完全一样, 第 3 层只有 ~~~ 表不同。
+结论"是同一个程序"= 条目内容不同之处只有 classes*.dex, 而这些 dex 第 2 层完全一样, 第 3 层只有 ~~~ 表不同、而且表里值不一样的全是 lambda 合成类。
 这个结论的含义要说清楚: 它证明的是两份源码编译出的程序一样, 不证明两个安装包逐字节相同 —— 逐字节相同只能靠"同一个文件"。
+2026-12-22 的一个教训: 带地图的包如果是在原目录里接着上一次的产物增量构建的, 拿来和干净构建的包比, 第 2 层会报出真有差别的类、
+第 3 层会报出表里值不一样的条目"有别的类"。那样的包不能交付(原因见契约文档第八章"交付的包必须是从头构建的")。
 
 用法(在项目根目录): python -I tools/compare_apk.py <安装包 A> <安装包 B>
 退出码: 0 是同一个程序; 1 不是(或者比不了); 2 用法、环境不对。需要 SDK 的 build-tools(位置从 android/local.properties 读)。
+没有自检(要 SDK 的 dexdump 才能跑)。2026-12-22 用 1.3.5 的三对真实的包跑过: 干净克隆里的包对自己(退出码 0); 它对从头构建的带地图的包
+(只差地图条目和 ~~~ 表里 140 个 lambda 合成类, 按行逐行一样); 它对增量构建的带地图的包(按类对齐之后报出几十个内容不同的类)。
 """
 import hashlib
 import os
@@ -50,6 +55,9 @@ def dex_strings(dex):
     return out
 
 
+CODE_OFF = re.compile(r'\|\[[0-9a-f]+\]')          # 每个方法代码块在文件里的位置, 如 |[03a42c]: 前面的类变大变小, 后面的全跟着挪
+
+
 def dump_lines(dexdump, path):
     r = subprocess.run([dexdump, '-d', path], capture_output=True)
     text = r.stdout.decode('utf-8', 'replace')
@@ -59,6 +67,7 @@ def dump_lines(dexdump, path):
     for l in text.splitlines():
         if l.startswith(('Processing ', 'Opened ')):
             continue
+        l = CODE_OFF.sub('|', l)                   # 去掉方法代码块在文件里的位置
         m = re.match(r'^[0-9a-f]+: (.*)$', l)
         out.append(m.group(1) if m else l)          # 只去掉这一条在文件里的偏移
     return out
@@ -68,6 +77,21 @@ def tilde_pairs(s):
     """~~~ 表 -> {类名: 值}"""
     body = s[3:]
     return dict(re.findall(r'"([^"]+)":"([0-9a-z]+)"', body))
+
+
+def by_class(lines):
+    """dexdump 的输出按类切开: {类的名字: 这一个类的那些行}。第一个类之前的行放在 '' 这一项下面"""
+    out, cur, desc = {}, [], ''
+    for l in lines:
+        if l.startswith('Class #'):
+            out[desc] = cur
+            cur, desc = [l], None
+        else:
+            if 'Class descriptor' in l:
+                desc = l.split(':', 1)[1].strip().strip("'")
+            cur.append(l)
+    out[desc] = cur
+    return out
 
 
 def compare_dex(dexdump, da, db, name, tmp):
@@ -83,12 +107,26 @@ def compare_dex(dexdump, da, db, name, tmp):
     if la == lb:
         notes.append('     %s: 反汇编(去掉文件偏移)逐行一样, %d 行' % (name, len(la)))
     else:
-        ok = False
-        diff = [x for x in zip(la, lb) if x[0] != x[1]]
-        notes.append('     %s: 反汇编有 %d 处不同(两边各 %d、%d 行)。前 5 处:' % (name, len(diff), len(la), len(lb)))
-        for x, y in diff[:5]:
-            notes.append('        A: %s' % x[:150])
-            notes.append('        B: %s' % y[:150])
+        # 按行配对时, 中间多一行或少一行, 后面就全对不上, 报出来的"不同"是虚高的(2026-12-22: 8 万多处, 真有差别的类是几十个)。
+        # 所以按类对齐了再看: 类的集合一样、每个类逐行一样,才算一样; 有差别的类逐个列出来, 不给一个笼统的数
+        ca, cb = by_class(la), by_class(lb)
+        only_a, only_b = sorted(set(ca) - set(cb)), sorted(set(cb) - set(ca))
+        changed = sorted(k for k in set(ca) & set(cb) if ca[k] != cb[k])
+        if not only_a and not only_b and not changed:
+            notes.append('     %s: 按行配对不一样, 按类对齐之后逐行一样(%d 个类, 两边各 %d 行): 只是类在文件里的次序不同'
+                         % (name, len(ca), len(la)))
+        else:
+            ok = False
+            notes.append('     %s: 按类对齐之后有差别 —— 只在 A 里的类 %d 个, 只在 B 里的类 %d 个, 两边都有但内容不同的类 %d 个(两边各 %d、%d 行)'
+                         % (name, len(only_a), len(only_b), len(changed), len(la), len(lb)))
+            for k in (only_a + only_b)[:6]:
+                notes.append('        只在一边: %s' % k[:150])
+            for k in changed[:6]:
+                i = next((n for n, (x, y) in enumerate(zip(ca[k], cb[k])) if x != y), min(len(ca[k]), len(cb[k])))
+                notes.append('        内容不同: %s (A %d 行, B %d 行, 第 %d 行起不同)' % (k[:110], len(ca[k]), len(cb[k]), i))
+                if i < min(len(ca[k]), len(cb[k])):
+                    notes.append('            A: %s' % ca[k][i][:140])
+                    notes.append('            B: %s' % cb[k][i][:140])
     sa, sb = dex_strings(da), dex_strings(db)
     if len(sa) != len(sb):
         ok = False
