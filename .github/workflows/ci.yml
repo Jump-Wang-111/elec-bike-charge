@@ -1,5 +1,5 @@
-# 每次推送和每次拉取请求都跑: 服务器端的四个自检(之后核对 /tmp 里没有留下东西)、脚本里的路径核对、构建一次 App、
-# 演练部署工具和安装脚本、文档的链接核对、打码工具的自检。
+# 每次推送和每次拉取请求都跑: 服务器端的五个自检(之后核对 /tmp 里没有留下东西)、脚本里的路径核对、构建一次 App、
+# 演练部署工具和安装脚本、自动登录脚本的演练(假的截屏和鼠标)、文档的链接核对、打码工具的自检。
 # 服务器端的脚本只用本机回环地址和临时目录; 演练用假的 systemctl 等命令, 不连任何服务器; 自检用编造的值, 不读凭据文件。
 # 2026-12-22 把四个第三方 action 从 checkout v4、setup-python v5、setup-java v4、setup-android v3 升级到当时的最新主版本
 # (旧版本跑在已经弃用的 Node 20 上)。升级之前的 2026-12-22 第一次 CI 三个任务全部通过, 是可以对照的基线。
@@ -20,10 +20,10 @@ jobs:
           python-version: '3.10'
       - name: 脚本里按位置算出来的路径都存在
         run: python3 -I tools/check_paths.py
-      - name: 四个自检
+      - name: 五个自检
         run: |
           ls -A /tmp | sort > /tmp/evcharge_ci_tmp_before.txt
-          for t in selftest_token_store.py selftest_push.py selftest_renew.py selftest_fetch_devices.py; do
+          for t in selftest_token_store.py selftest_push.py selftest_renew.py selftest_fetch_devices.py selftest_wx_screen.py; do
             echo "== $t"
             python3 -I "server/$t" > "/tmp/$t.log" 2>&1 || { tail -40 "/tmp/$t.log"; exit 1; }
             tail -1 "/tmp/$t.log"
@@ -77,6 +77,8 @@ jobs:
       - name: 安装脚本（十二步的顺序、中途停下、重新运行；不运行任何真的系统命令）
         # server/setup/install.py 里"执行命令的那一层"在演练里整个换成假的, 文件和目录是真的(在 /tmp 下); 所以不会动 CI 机器上的用户、包和服务
         run: sudo python3 tests/tools/rehearse_install.py "$PWD" /tmp/server_files.txt
+      - name: 自动登录脚本（看图、点按钮、二维码时不点；截屏和鼠标都是假的，不连服务器）
+        run: python3 -I tests/tools/rehearse_keepalive.py
       - name: 文档里的链接和反引号里的仓库路径都指向存在的文件
         # 只含入库内容的克隆里, 被 .gitignore 挡着的路径(密钥、服务器上才有的数据)不存在: 工具把它们单独列出来, 不算问题
         run: python3 -I tools/doc_links.py

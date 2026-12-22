@@ -37,7 +37,8 @@ mitmproxy 把小程序发往平台的连接接到本机）。
 | `capture.py` | mitmproxy 脚本（`evcharge-mitm.service`，以 mitm 用户运行 `venv/bin/mitmdump`）：从小程序的登录响应里接到新令牌，验证可用后推送 |
 | `push_token.py` | 把令牌推送给令牌服务，并确认令牌服务确实存下了它 |
 | `poke.sh`、`find_mp_icon.py` | 在虚拟显示上点开充电小程序（找图标、搜索、点进去），`renew.py` 会调用它们 |
-| `wechat_keepalive.sh` | 微信掉线自愈的登录环节（`evcharge-wechat-keepalive.timer` 每 10 分钟检查一次） |
+| `wechat_keepalive.sh` | 微信掉线自愈的登录环节（`evcharge-wechat-keepalive.timer` 每 10 分钟运行一次）：主窗口在就什么都不做；窗口小时只截窗口那一块，交给 `wx_screen.py` 看图，认出绿色的大按钮就点它的实际位置（最多两下），认出二维码界面就不点、把二维码存下来、如实报告“要扫码” |
+| `wx_screen.py` | 读一张窗口截图（只用标准库），判断它是登录按钮、二维码还是别的界面；给出按钮在窗口里的中心。`wechat_keepalive.sh` 用 |
 | `netcheck.py` | 本机的连通性检查（以 mitm 用户运行），区分“本机断网”和“平台不可达” |
 | `platform_check.py` | 读出服务器上当前安装的小程序用的接口地址，和配置对比；变了就改配置并重装拦截规则 |
 | `iptables.sh` | 把本机发往平台 443 的连接重定向到 mitmproxy（8080），并禁止 mitm 用户的程序去连 8080（`evcharge-redirect.service`） |
@@ -58,6 +59,7 @@ mitmproxy 把小程序发往平台的连接接到本机）。
 | `selftest_renew.py` | 续期控制器、平台地址检查 |
 | `selftest_fetch_devices.py` | 位置表拉取对令牌的处理 |
 | `selftest_push.py` | 推送令牌、抓取脚本的推送部分、续期控制器接上真实的推送（只能在 Linux 上运行） |
+| `selftest_wx_screen.py` | 看图脚本 `wx_screen.py`：读 PNG、读不了的图要明说、按量出的数字造图判断是哪种界面 |
 | `selftest.py` | `find_mp_icon.py` 在各种界面截图上的定位结果（截图在 `tests/fixtures/`，不入库，所以别人克隆下来跑不了这一项） |
 
 用法：`python -I server/<名字>.py`（在项目根目录）。
@@ -72,7 +74,7 @@ mitmproxy 把小程序发往平台的连接接到本机）。
 | `evcharge-redirect.service` | 开机时装 iptables 规则 | root |
 | `evcharge-mitm.service` | mitmproxy 透明代理，只监听 127.0.0.1:8080 | mitm |
 | `evcharge-renew.timer` / `.service` | 每 20 分钟续期 | root |
-| `evcharge-wechat-keepalive.timer` / `.service` | 每 10 分钟检查微信是否停在登录界面 | root |
+| `evcharge-wechat-keepalive.timer` / `.service` | 每 10 分钟运行一次 `wechat_keepalive.sh`：微信停在登录界面时看图、点登录按钮 | root |
 | `evcharge-devices.timer` / `.service` | 每 2 小时拉取位置表 | mitm |
 
 **只在服务器上才有的**（不入库；模板是同目录的 `*.example.json`）：`secrets.json`（访问密钥，root:mitm 0640）、`notify.json`（邮箱账号，0600）、

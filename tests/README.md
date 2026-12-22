@@ -79,6 +79,21 @@ MSYS_NO_PATHCONV=1 wsl -u root python3 tests/tools/rehearse_install.py /mnt/<盘
 每次推送时 CI 也会跑它。改了 `server/setup/install.py` 之后要跑一遍：第一次跑的时候它抓出了安装脚本的五个问题，都是读代码没有看出来的
 （契约文档第八章“安装脚本”）。
 
+`rehearse_keepalive.py` 演练自动登录脚本 `server/wechat_keepalive.sh`：用 bash 真的运行它，但把 xdotool、import、python3 换成假的放在 PATH 的最前面，
+两张国放进临时目录（环境变量 `WX_SHOT_DIR`），所以不截真的屏、不点真的鼠标。假的 import 是 `fake_wx_import.py`：按每个情境“屏幕的样子”
+（几个长方形、一个像二维码的格子图、一个圆环加一行字；坐标都在整块屏幕上）画出被截的那一块，写成每一行换一种过滤方式的 PNG，让脚本里的解码把五种过滤都走到。
+检查的情境：主窗口在；没有窗口；登录界面（点在按钮的实际位置上，按钮不在老脚本写死的位置时也是）；先是提示框的 OK 再是登录按钮（两下各点各的）；
+二维码界面（不点，二维码那一块单独存成 192x192 的图）；窗口比二维码那一块还小；等待确认的界面；认不出的界面；点了两下还有按钮；截图不成功；取不到窗口的位置；
+假的 import 遇到别的写法的调用要拒绝。带 `--real-shots <目录>` 时再加一项：拿两张 1280x800 的真实整屏截图（`before.png`、`after.png`，不入库，图上有帐号的昵称）走一遍。
+不连服务器，不用 root，Windows 和 Linux 都能跑（这台 Windows 上 `python3` 这个名字指向应用商店的占位程序，所以演练里把它也指到跑演练的解释器）：
+
+```
+python -I tests/tools/rehearse_keepalive.py
+```
+
+每次推送时 CI 也会跑它。改了 `server/wechat_keepalive.sh` 或 `server/wx_screen.py` 之后要跑一遍：2026-12-22 第一次跑的时候它抓出了脚本的一个问题
+（xdotool 没有回答窗口位置时，脚本以“未定义的变量”的错误退出，而不是报告 `no_window_geometry`）。
+
 `selftest_vps_streams.py` 核对 `tools/vps.py` 的输出约定：标准输出里只有远程命令的标准输出，连接工具自己的提示（第一次没连上、已上传……）
 和远程命令的标准错误都在标准错误。连接模块换成假的，模拟第一次连接超时、密码被拒、一直连不上；再用一个假的 `vps.py` 把调用它的三个工具
 各走一遍：发布名单的工具（只核对、发布、服务器上核对不通过），部署工具（只核对、`--run`、换入没有成），发布 App 的工具（问服务器上现在的发布）。

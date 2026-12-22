@@ -16,7 +16,8 @@
        敏感字段后面的值: token、openId、authorization、password、secret、key、sign 后面跟着 : 或 = 的那个值;
        "Bearer …"                                              <值略>
        长的随机串: 20 位以上、由字母数字和 + = _ - 组成, 并且不是"小写的名字用 - _ . = 连起来"的样子
-                  (evcharge-wechat-keepalive.timer、evcharge-mitm=active 都是这样的名字);
+                  (evcharge-wechat-keepalive.timer、evcharge-mitm=active 都是这样的名字), 也不是"全大写的词用下划线连起来"的样子
+                  (_NET_WM_WINDOW_TYPE_NORMAL, 每一段不超过 12 位);
                   带 / 的串里有 + 或 = 的, 或者大写、小写、数字都有的(像 base64)     <长随机串>
      路径、文件名(包括带大写字母的, 例如 server/README.md)、单元名、时间戳、普通的词、脚本的结果代码(RESULT=login_requested)、
      "大小@位置"(292x396@494,201)这样的窗口位置保持原样。安装脚本打印的"微信 4.1.13.29"是版本号, 不当成地址。
@@ -50,6 +51,7 @@ TOKENISH = re.compile(r'[A-Za-z0-9+=_-]{20,}')
 SLASHY = re.compile(r'[A-Za-z0-9+/]{12,}={0,2}')
 EMAIL = re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+')            # 邮箱: @ 后面要带点(qq.com); "292x396@494,201" 这样的"大小@位置"不是邮箱
 KEEP = re.compile(r'^[A-Z]{2,12}=[a-z_]+$')                  # 脚本的结果代码: RESULT=login_requested、RESULT=no_weixin_window
+UPPER_NAME = re.compile(r'^_?[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$')   # 全大写、用下划线连起来的名字: _NET_WM_WINDOW_TYPE_NORMAL(X 窗口属性名, 2026-12-22 在服务器上见到)
 WXID = re.compile(r'wxid_[\w-]+')
 IPV4 = re.compile(r'(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])')
 HEXCOLON = re.compile(r'(?<![0-9A-Fa-f:])[0-9A-Fa-f:]{4,}(?![0-9A-Fa-f:])')
@@ -147,7 +149,8 @@ def mask(text, values, frags, ports):
 
     def long1(m):
         s = m.group(0)
-        if KEEP.match(s) or (NAME_LIKE.match(s) and all(len(p) <= 12 for p in re.split(r'[-_.=]', s))):
+        if KEEP.match(s) or (UPPER_NAME.match(s) and all(len(p) <= 12 for p in s.strip('_').split('_'))) \
+                or (NAME_LIKE.match(s) and all(len(p) <= 12 for p in re.split(r'[-_.=]', s))):
             return s
         n['长随机串'] = n.get('长随机串', 0) + 1
         return '<长随机串>'
@@ -214,6 +217,8 @@ def selftest(report=None):
         ('sha256 0123456789abcdef0123456789abcdef', ['0123456789abcdef0123456789abcdef']),
         ('IPv6 2001:db8::1 结束', ['2001:db8::1']),
         ('x=' + 'qZ7' + '/Lm4Pn6Rb8Tc2Wf5Hg9jK', ['qZ7/Lm4Pn6Rb8Tc2Wf5Hg9jK']),      # 带 / 的 base64: 大写、小写、数字都有
+        ('key ABCDEFGHIJKLMNOPQRST', ['ABCDEFGHIJKLMNOPQRST']),                   # 全大写但没有下划线的 20 位串: 不是名字, 照换
+        ('key ABCDE_FGHIJ_KLMNOPQRSTUVW', ['ABCDE_FGHIJ_KLMNOPQRSTUVW']),           # 用下划线连起来, 但有一段 13 位(超过 12 位): 照换
     ]
     for line, secrets in gone:
         out, _ = mask(line, values, frags, ports)
@@ -237,6 +242,8 @@ def selftest(report=None):
         '换入 README.md CHANGELOG.md LICENSE, /opt/evcharge/README.md 一致',
         'server/README.md 里相对于 server/ 的 data/',
         'evcharge-mitm=active evcharge-redirect=active token_store=active',
+        '_NET WM WINDOW TYPE(ATOM) = KDE NET WM WINDOW TYPE OVERRIDE, NET WM WINDOW TYPE NORMAL',
+        '_NET_WM_WINDOW_TYPE(ATOM) = _NET_WM_WINDOW_TYPE_NORMAL;WM_CLASS(STRING) = "com.tencent.wechatappex", "WeChatAppEx"',
         'RESULT=login_requested login_window=292x396@494,201 shot_bytes=10354',
         'RESULT=main_window_present (916x672)',
     ]

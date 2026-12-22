@@ -33,7 +33,7 @@ App 的行为测试在模拟器上跑。测试在 `tests/app/`，说明见 `test
 - `tools/vps.py` 要装 `paramiko`。
 - `tools/make_setup_qr.py` 要装 `qrcode` 和 `pillow`。
 
-推送令牌的自检（`selftest_push.py`）和 `tests/tools/` 下的两个演练只能在 Linux 上运行，Windows 上用 WSL。
+推送令牌的自检（`selftest_push.py`）和 `tests/tools/` 下的同步、安装两个演练只能在 Linux 上运行，Windows 上用 WSL；自动登录脚本的演练（`rehearse_keepalive.py`）不用 root，Windows 上直接能跑。
 
 ## 提交之前
 
@@ -44,6 +44,8 @@ python -I server/selftest_token_store.py
 python -I server/selftest_renew.py
 python -I server/selftest_fetch_devices.py
 python -I server/selftest_push.py
+python -I server/selftest_wx_screen.py
+python -I tests/tools/rehearse_keepalive.py
 python -I tools/check_paths.py
 python -I tests/tools/selftest_vps_streams.py
 python -I tools/check_public.py --staged
@@ -55,7 +57,8 @@ python -I tools/check_public.py --staged
 
 改了 `tools/sync_server.py`，要再跑同步工具的演练（`tests/tools/rehearse_sync.py`）。
 改了 `server/setup/install.py`，要再跑安装脚本的演练（`tests/tools/rehearse_install.py`）。
-两个演练都要在 Linux 上以 root 运行。用法写在各自文件的开头和 `tests/README.md` 里。
+改了 `server/wechat_keepalive.sh` 或 `server/wx_screen.py`，要再跑自动登录脚本的演练（`tests/tools/rehearse_keepalive.py`）和 `selftest_wx_screen.py`。
+用法写在各自文件的开头和 `tests/README.md` 里；前两个演练要在 Linux 上以 root 运行。
 
 下面的东西不入库，完整名单和理由在 `.gitignore` 里：
 
@@ -72,10 +75,10 @@ python -I tools/check_public.py --staged
 在分支上改动，开 pull request。每次推送和每次 pull request 都会跑 CI（`.github/workflows/ci.yml`，GitHub 的 `ubuntu-24.04`），
 一共三个任务，都不连任何服务器：
 
-- 服务端自检：跑 `tools/check_paths.py`（核对脚本里按位置算出来的路径是不是都存在）和前面四个自检，
+- 服务端自检：跑 `tools/check_paths.py`（核对脚本里按位置算出来的路径是不是都存在）和前面五个自检，
   最后核对自检有没有在 `/tmp` 里留下东西。
 - App 构建：用 Gradle Wrapper 构建一次。仓库里没有瓦片包，这一步只说明代码能构建。
-- 部署工具演练：跑 `tests/tools/rehearse_sync.py`、`tests/tools/rehearse_install.py` 和 `tests/tools/selftest_vps_streams.py`。
+- 部署工具演练：跑 `tests/tools/rehearse_sync.py`、`tests/tools/rehearse_install.py`、`tests/tools/rehearse_keepalive.py` 和 `tests/tools/selftest_vps_streams.py`。
 
 CI 通过、有人评审之后再合并。报告问题时，在仓库的 issue 里写清楚现象、怎么复现、用的是哪个版本。
 

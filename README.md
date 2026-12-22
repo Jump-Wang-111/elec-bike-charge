@@ -144,6 +144,8 @@ python -I server/selftest_token_store.py      令牌服务的自检
 python -I server/selftest_renew.py            续期控制器的自检
 python -I server/selftest_fetch_devices.py    位置表拉取的自检
 python -I server/selftest_push.py             推送令牌的自检（只能在 Linux 上运行）
+python -I server/selftest_wx_screen.py        自动登录脚本里看图那一部分的自检
+python -I tests/tools/rehearse_keepalive.py    自动登录脚本的演练（截屏和鼠标都是假的；不需要 root）
 python -I tests/server/test_server.py         本机的测试用令牌服务和模拟平台
 python -I tools/check_paths.py                核对脚本里的路径
 python -I tools/doc_links.py                  核对文档里的链接和仓库路径
@@ -151,8 +153,8 @@ python -I tests/tools/selftest_vps_streams.py  核对连接工具的输出约定
 ```
 
 - 模拟器上的全套测试位于 `tests/app/`，说明见 [tests/README.md](tests/README.md)。
-- 每次推送和每次 pull request，GitHub Actions 会运行三个任务（[.github/workflows/ci.yml](.github/workflows/ci.yml)）。分别是服务端自检（上面这四个自检加上路径核对）、构建一次 App、演练部署工具和安装脚本、核对文档里的链接和打码工具的自检。这些任务都不连接任何服务器。
-- 两个演练脚本位于 `tests/tools/`：同步工具的演练（`rehearse_sync.py`）和安装脚本的演练（`rehearse_install.py`）。它们都需要以 root 身份在 Linux 上运行，不联网，也不执行任何真实的系统命令。
+- 每次推送和每次 pull request，GitHub Actions 会运行三个任务（[.github/workflows/ci.yml](.github/workflows/ci.yml)）。分别是服务端自检（上面五个自检加上路径核对）、构建一次 App、演练部署工具、安装脚本和自动登录脚本、核对文档里的链接和打码工具的自检。这些任务都不连接任何服务器。
+- 三个演练脚本位于 `tests/tools/`：同步工具的演练（`rehearse_sync.py`）和安装脚本的演练（`rehearse_install.py`）都需要以 root 身份在 Linux 上运行；自动登录脚本的演练（`rehearse_keepalive.py`）不用 root，Windows 和 Linux 都能跑。它们都不联网，也不执行任何真实的系统命令。
 
 ## 参与开发
 
