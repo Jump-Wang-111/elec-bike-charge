@@ -10,7 +10,7 @@
      键名里带 port 的数字: 5 位的在哪里出现都换, 4 位的只换":端口"的写法; 值里带着"地址:端口"的, 端口也这样处理
   2. 这些值的片段: 开头或结尾的 8 位以上、带数字的部分也换成 <值略>(输出里只显示了一个值的前几位或后几位时用得上)
   3. 按样子换掉其余的:
-       邮箱、"用户@主机"                                      <邮箱略>
+       邮箱(@ 后面带点的)                            <邮箱略>
        微信帐号的标识(wxid_ 开头)                              <帐号略>
        IPv4 地址(127.0.0.1、0.0.0.0 除外); 冒号在 3 个以上的十六进制串(IPv6、MAC 地址)   <地址略>
        敏感字段后面的值: token、openId、authorization、password、secret、key、sign 后面跟着 : 或 = 的那个值;
@@ -18,7 +18,8 @@
        长的随机串: 20 位以上、由字母数字和 + = _ - 组成, 并且不是"小写的名字用 - _ . = 连起来"的样子
                   (evcharge-wechat-keepalive.timer、evcharge-mitm=active 都是这样的名字);
                   带 / 的串里有 + 或 = 的, 或者大写、小写、数字都有的(像 base64)     <长随机串>
-     路径、文件名(包括带大写字母的, 例如 server/README.md)、单元名、时间戳、普通的词保持原样。安装脚本打印的"微信 4.1.13.29"是版本号, 不当成地址。
+     路径、文件名(包括带大写字母的, 例如 server/README.md)、单元名、时间戳、普通的词、脚本的结果代码(RESULT=login_requested)、
+     "大小@位置"(292x396@494,201)这样的窗口位置保持原样。安装脚本打印的"微信 4.1.13.29"是版本号, 不当成地址。
   4. 做完再查一遍: 已知的值或它们的片段还留在结果里, 就不输出。
 每次运行之前先用编造的值把上面的规则自检一遍, 自检不过就不输出任何东西。
 只在标准错误里打印每一类换了几处, 不打印被换掉的内容。
@@ -47,7 +48,8 @@ for stream in (sys.stdout, sys.stderr):
 NAME_LIKE = re.compile(r'^[a-z0-9]+(?:[-_.=][a-z0-9]+)*$')           # 小写的名字: sync-20261222-113321、evcharge-renew.timer、mitmproxy-ca-cert.pem、evcharge-mitm=active
 TOKENISH = re.compile(r'[A-Za-z0-9+=_-]{20,}')
 SLASHY = re.compile(r'[A-Za-z0-9+/]{12,}={0,2}')
-EMAIL = re.compile(r'[\w.+-]+@[\w.-]+')
+EMAIL = re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+')            # 邮箱: @ 后面要带点(qq.com); "292x396@494,201" 这样的"大小@位置"不是邮箱
+KEEP = re.compile(r'^[A-Z]{2,12}=[a-z_]+$')                  # 脚本的结果代码: RESULT=login_requested、RESULT=no_weixin_window
 WXID = re.compile(r'wxid_[\w-]+')
 IPV4 = re.compile(r'(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])')
 HEXCOLON = re.compile(r'(?<![0-9A-Fa-f:])[0-9A-Fa-f:]{4,}(?![0-9A-Fa-f:])')
@@ -145,7 +147,7 @@ def mask(text, values, frags, ports):
 
     def long1(m):
         s = m.group(0)
-        if NAME_LIKE.match(s) and all(len(p) <= 12 for p in re.split(r'[-_.=]', s)):
+        if KEEP.match(s) or (NAME_LIKE.match(s) and all(len(p) <= 12 for p in re.split(r'[-_.=]', s))):
             return s
         n['长随机串'] = n.get('长随机串', 0) + 1
         return '<长随机串>'
@@ -235,6 +237,8 @@ def selftest(report=None):
         '换入 README.md CHANGELOG.md LICENSE, /opt/evcharge/README.md 一致',
         'server/README.md 里相对于 server/ 的 data/',
         'evcharge-mitm=active evcharge-redirect=active token_store=active',
+        'RESULT=login_requested login_window=292x396@494,201 shot_bytes=10354',
+        'RESULT=main_window_present (916x672)',
     ]
     for line in stay:
         out, _ = mask(line, values, frags, ports)

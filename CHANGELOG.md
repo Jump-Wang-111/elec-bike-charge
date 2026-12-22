@@ -64,6 +64,11 @@
 - CI 的两个改动（2026-12-22）：四个第三方 action 升级到最新的主版本（actions/checkout v7、actions/setup-python v7、actions/setup-java v6、
   android-actions/setup-android v4，原来是 v4、v5、v4、v3）；“部署工具演练”任务里加上文档的链接核对（`tools/doc_links.py`）和打码工具的自检
   （`tools/mask_out.py --selftest`）。新加的两步在只含入库内容的克隆里、Windows 和 WSL 各跑过一遍
+- 升级之后的第二次 CI 三个任务全部通过（提交 ddc3db4，2026-12-22）
+- GitHub 的密钥扫描在推送后报了两条警报（“微信小程序 AppID”这一类，2026-12-22）：核实是充电平台小程序的 AppID（服务器代码要用）和平台公众号的原始 ID，
+  都是公开的标识，不是本项目的凭据；在 GitHub 上标记为“不修”并写明原因。`tools/check_public.py` 加上这一类形状：已知的两个值（用校验值记在工具里）不算问题，
+  别的 AppID 报出来让人看一眼（契约文档第九章）
+- 本机装了 GitHub CLI（`gh`，2026-12-22，用户同意；`winget` 安装的 2.108.0）。它用的是系统凭据管理器里原有的登录
 
 ## [1.3.4] - 2026-12-04
 

@@ -8,7 +8,7 @@
   2. 服务器的地址(SSH 的"地址:端口"、公网中转的"地址:端口"、公网中转的端口)
   3. 内网地址(10.x.x.x、172.16-31.x.x、192.168.x.x); ALLOW_IP 里的是例外
   4. 带本机用户名的路径(C:\\Users\\<用户名>、/c/Users/<用户名>、/home/<用户名>)
-  5. 长得像平台令牌(22 位 base64 加两个等号)、像微信 openId(o 开头共 28 位)、像微信帐号的 wxid(wxid_ 开头)的字符串
+  5. 长得像平台令牌(22 位 base64 加两个等号)、像微信 openId(o 开头共 28 位)、像微信帐号的 wxid(wxid_ 开头)、像微信小程序 AppID(wx 开头共 18 位十六进制; 已知的那几个写法不算, 见 APPID_KNOWN)的字符串
   6. 禁止入库的文件(名单在 FORBIDDEN_START、FORBIDDEN_END、FORBIDDEN_FILES 里, 理由见 .gitignore)
   7. 提交说明: 同样查 1 到 5
 
@@ -17,6 +17,7 @@
   python -I tools/check_public.py              查全部提交(所有分支和标签)里的全部文件和每一条提交说明, 再加上暂存区(公开之前)
 退出码: 0 干净; 1 发现问题; 2 没法检查(不在 Git 仓库里、读不到本机的配置等)
 """
+import hashlib
 import json
 import os
 import re
@@ -40,10 +41,27 @@ FORBIDDEN_END = ['.mbtiles', '.apk', '.apk.idsig', '.pyc', 'android/local.proper
 FORBIDDEN_FILES = {'config/朋友配置二维码.png': '里面是含密钥的服务器地址', '朋友配置二维码.png': '里面是含密钥的服务器地址'}
 IP_ERE = r'(^|[^0-9.])(10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3})([^0-9.]|$)'
 IP_ANY = re.compile(r'(?<![0-9.])(?:10\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.[0-9]{1,3}|172\.(?:1[6-9]|2[0-9]|3[01])\.[0-9]{1,3})\.[0-9]{1,3}(?![0-9.])')
+# 微信小程序的 AppID(wx 加 16 位十六进制)。它是小程序的公开标识, 不是凭据。2026-12-22 GitHub 的密钥扫描为它们报了两条警报(契约文档第九章),
+# 所以这里也认这种形状: 不在 APPID_KNOWN 里的一律报出来让人看一眼(是不是又一个平台的标识混了进来)
+APPID = r'(^|[^A-Za-z0-9_])wx[0-9a-f]{16}([^A-Za-z0-9_]|$)'
+APPID_RE = re.compile(r'(?<![A-Za-z0-9_])wx[0-9a-f]{16}(?![A-Za-z0-9_])')
+# 已知的两个值, 用 SHA-256 记(2026-12-22 核对: 全部提交里出现过的 AppID 形状的值只有这两个):
+#   充电平台"车充安充电助手"小程序的 AppID —— server/platform_check.py 解密小程序包要用它, server/renew.py 用它找这个小程序的日志
+#   平台公众号的"原始 ID" —— 只在接口文档的旧版本里出现过, 现在的文档里没有
+APPID_KNOWN = {'ee1d12136dee7b7b93aea22aab32cd0a3b04a8acc37f76760544312bafce58c0',
+               'c01fc933612ca2de0f25622a4ad18ed630595c15d13157d6affae3e769f3fe50'}
+
+
+def appid_ok(content):
+    """这一行里长得像 AppID 的值是不是都在已知的那两个里"""
+    return all(hashlib.sha256(m.group(0).encode()).hexdigest() in APPID_KNOWN for m in APPID_RE.finditer(content))
+
+
 SHAPES = [('平台的令牌', r'[\"\x27`][A-Za-z0-9+/]{22}==[`\x27"]'), ('微信的 openId', r'(^|[^A-Za-z0-9_])o[A-Za-z0-9_-]{27}([^A-Za-z0-9_-]|$)'),
           # 2026-12-05 审计发现 qr_images.py 的旧版本里带着本机微信文件目录的路径(里面有微信帐号的 wxid), 第一次清理历史时漏了这一类。
           # 目录名是 wxid_ 开头、后面还可能再带下划线(wxid_…_58e5), 所以中间的下划线也要算进去
-          ('微信帐号的 wxid', r'(^|[^A-Za-z0-9_])wxid_[A-Za-z0-9_]{6,}([^A-Za-z0-9_]|$)')]
+          ('微信帐号的 wxid', r'(^|[^A-Za-z0-9_])wxid_[A-Za-z0-9_]{6,}([^A-Za-z0-9_]|$)', None),
+          ('微信小程序的 AppID', APPID, appid_ok)]
 bad = 0
 
 
@@ -118,8 +136,13 @@ def scan_fixed(label, revs, nd, kind):
     print('-- %s: %s' % (label, '没有' if not seen else '%d 处(见上)' % len(seen)))
 
 
-def scan_regex(label, revs, name, pattern, allow_ip=False):
-    """用 git grep -E 找长得像某种东西的字符串。只报告位置, 不显示内容"""
+def shape_allow(shape):
+    """一条规则的第 3 项(可以不写): 判断"这一行是不是已知写法"的函数; 没有的话就是 None"""
+    return shape[2] if len(shape) > 2 else None
+
+
+def scan_regex(label, revs, name, pattern, allow_ip=False, allow=None):
+    """用 git grep -E 找长得像某种东西的字符串。只报告位置, 不显示内容。allow 是一个函数: 这一行不算问题的(已知的值)"""
     batches = [revs[i:i + 150] for i in range(0, len(revs), 150)] or [[]]
     seen = set()
     for batch in batches:
@@ -134,6 +157,8 @@ def scan_regex(label, revs, name, pattern, allow_ip=False):
                 continue
             if allow_ip and not (set(IP_ANY.findall(content)) - ALLOW_IP):
                 continue                                 # 这一行里的内网地址都是例外
+            if allow is not None and allow(content):
+                continue                                 # 这一行是已知的那几个写法
             seen.add(('%s:%s' % (rev[:10], path) if rev else '(暂存区):' + path) + ' 第 %s 行' % lineno)
     for item in sorted(seen):
         report(name + '(需要人工看一眼)', item)
@@ -173,8 +198,8 @@ def main():
     for r, lab in scopes:
         scan_fixed(lab, r, nd, '不公开的值')
         scan_regex(lab, r, '内网地址', IP_ERE, allow_ip=True)
-        for name, pat in SHAPES:
-            scan_regex(lab, r, name, pat)
+        for shape in SHAPES:
+            scan_regex(lab, r, shape[0], shape[1], allow=shape_allow(shape))
     # 禁止入库的文件
     paths = {}
     if revs:
@@ -201,7 +226,8 @@ def main():
         for i in range(0, len(parts) - 1, 2):
             h, body = parts[i], parts[i + 1]
             hit = [lab for lab, v in nd if v in body]
-            hit += [name for name, pat in SHAPES if re.search(pat, body, re.M)]
+            hit += [shape[0] for shape in SHAPES
+                    if any(re.search(shape[1], l) for l in body.split('\n') if not shape_allow(shape) or not shape_allow(shape)(l))]
             if set(IP_ANY.findall(body)) - ALLOW_IP:
                 hit.append('内网地址')
             if hit:
