@@ -5,53 +5,33 @@
     wx.login -> POST userAuthorization.do (body: code, timestamp)
     -> {"code":"00","data":{"openId":..,"authorization":..}}
 
-推送门槛: 用捕获的令牌实际调用一次 chargingBike.do, 返回 00 才推送。
+推送门槛: 用捕获的令牌实际调用一次 chargingBike.do 验证(做法和每一种结果的含义见 token_probe.py): 平台回 00, 或者平台回"设备处于离线状态!"
+(平台先查令牌再查设备, 令牌不对一律回 02), 才推送。
 依据(2026-11-23实测): 未在平台注册的账号同样能拿到令牌, 但业务接口返回
 400 "用户不存在或已注销"。这样的令牌推上去, 手机 App 会查不出数据。
+2026-12-22 之前只查一台固定的桩、只认 00: 那台桩离线时(12 月 20 日, 约 5 小时 40 分钟)新令牌不推送, App 没有可用的令牌。
 
 推送(实现在同目录的 push_token.py): 平台发出新令牌时, 上一个令牌立即作废, 所以新令牌必须马上进 token_store。
 本文件里有一个常驻的推送线程: 每截获一个新令牌, 立刻推一次; 没有成功(令牌服务那一刻不可用, 或者推送时出了异常)时每
 RETRY_SEC 秒重试一次, 直到令牌服务确认收到。推送成功的标准是"从令牌服务读回来的就是刚推送的令牌", 不是"发出去了"。
 截到了令牌但验证它时出了网络错误(记录里 probe_code 是 ERR): 同一个线程每 RETRY_SEC 秒重新验证一次, 验成了就推送。
-平台的接口地址每次使用时从同目录的 platform.json 现读(platform_addr.py), 平台换域名后不用重启代理。
 """
 import json
 import os
 import sys
 import threading
 import time
-import urllib.parse
-import urllib.request
 
 from mitmproxy import ctx, http
 
 HERE = os.path.dirname(os.path.abspath(__file__))      # 服务器上是 /opt/evcharge; 其余脚本都在同一个目录里
 sys.path.insert(0, HERE)
-import platform_addr   # noqa: E402
 import push_token   # noqa: E402
+from token_probe import probe   # noqa: E402   # 自检会把它换成不连平台的假函数
 
 RETRY_SEC = 30.0            # 推送没有成功(包括推送时出了异常)时隔多少秒重试; 截到了但没验成的令牌也按这个间隔重新验证
 
 _wake = threading.Event()   # 置位表示: 文件里有了新的令牌, 或者到了重试的时间
-
-
-def probe(openid, token):
-    """用令牌实际查询一次充电桩状态。返回 (业务code, msg); 读不到平台地址、网络异常返回 ('ERR', 异常描述)。
-    平台的地址每次都从配置文件现读(见 platform_addr.py), 所以平台换域名之后不用重启代理"""
-    try:
-        url = platform_addr.api_base() + "chargingBike.do"
-    except RuntimeError as e:
-        return "ERR", str(e)
-    body = urllib.parse.urlencode({
-        "openId": openid, "operatorId": "100664",
-        "timestamp": str(int(time.time() * 1000)), "GID": "FFFF000102078890"}).encode()
-    req = urllib.request.Request(url, data=body, headers={"authorization": token})
-    try:
-        with urllib.request.urlopen(req, timeout=10) as r:
-            o = json.loads(r.read().decode("utf-8", "replace"))
-        return str(o.get("code")), str(o.get("msg"))
-    except Exception as e:
-        return "ERR", repr(e)[:120]
 
 
 def _say(msg):

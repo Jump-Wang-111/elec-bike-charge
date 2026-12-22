@@ -214,6 +214,7 @@ def classify(ops, ev):
     """按证据给一次尝试的结果归类。返回 Outcome: kind 是 ok / network / real"""
     tok = ev["tok"]
     if tok is not None:
+        ops.log("  验证: code=%s %s" % (tok.get("probe_code"), tok.get("probe_msg")))    # 代理程序截获时的验证结果, 见 token_probe.py
         if tok.get("probe_code") == "00":
             r = ops.push()            # 确认令牌服务里就是它(推送线程通常已经推过, 已经推过的立刻返回)
             ops.log("  push: " + r.message)

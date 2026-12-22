@@ -1,4 +1,4 @@
-# 每次推送和每次拉取请求都跑: 服务器端的五个自检(之后核对 /tmp 里没有留下东西)、脚本里的路径核对、构建一次 App、
+# 每次推送和每次拉取请求都跑: 服务器端的六个自检(之后核对 /tmp 里没有留下东西)、脚本里的路径核对、构建一次 App、
 # 演练部署工具和安装脚本、自动登录脚本的演练(假的截屏和鼠标)、文档的链接核对、打码工具的自检。
 # 服务器端的脚本只用本机回环地址和临时目录; 演练用假的 systemctl 等命令, 不连任何服务器; 自检用编造的值, 不读凭据文件。
 # 2026-12-22 把四个第三方 action 从 checkout v4、setup-python v5、setup-java v4、setup-android v3 升级到当时的最新主版本
@@ -20,10 +20,10 @@ jobs:
           python-version: '3.10'
       - name: 脚本里按位置算出来的路径都存在
         run: python3 -I tools/check_paths.py
-      - name: 五个自检
+      - name: 六个自检
         run: |
           ls -A /tmp | sort > /tmp/evcharge_ci_tmp_before.txt
-          for t in selftest_token_store.py selftest_push.py selftest_renew.py selftest_fetch_devices.py selftest_wx_screen.py; do
+          for t in selftest_token_store.py selftest_push.py selftest_renew.py selftest_fetch_devices.py selftest_wx_screen.py selftest_token_probe.py; do
             echo "== $t"
             python3 -I "server/$t" > "/tmp/$t.log" 2>&1 || { tail -40 "/tmp/$t.log"; exit 1; }
             tail -1 "/tmp/$t.log"

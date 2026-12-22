@@ -45,6 +45,7 @@ python -I server/selftest_renew.py
 python -I server/selftest_fetch_devices.py
 python -I server/selftest_push.py
 python -I server/selftest_wx_screen.py
+python -I server/selftest_token_probe.py
 python -I tests/tools/rehearse_keepalive.py
 python -I tools/check_paths.py
 python -I tests/tools/selftest_vps_streams.py
@@ -75,7 +76,7 @@ python -I tools/check_public.py --staged
 在分支上改动，开 pull request。每次推送和每次 pull request 都会跑 CI（`.github/workflows/ci.yml`，GitHub 的 `ubuntu-24.04`），
 一共三个任务，都不连任何服务器：
 
-- 服务端自检：跑 `tools/check_paths.py`（核对脚本里按位置算出来的路径是不是都存在）和前面五个自检，
+- 服务端自检：跑 `tools/check_paths.py`（核对脚本里按位置算出来的路径是不是都存在）和前面六个自检，
   最后核对自检有没有在 `/tmp` 里留下东西。
 - App 构建：用 Gradle Wrapper 构建一次。仓库里没有瓦片包，这一步只说明代码能构建。
 - 部署工具演练：跑 `tests/tools/rehearse_sync.py`、`tests/tools/rehearse_install.py`、`tests/tools/rehearse_keepalive.py` 和 `tests/tools/selftest_vps_streams.py`。

@@ -145,6 +145,7 @@ python -I server/selftest_renew.py            续期控制器的自检
 python -I server/selftest_fetch_devices.py    位置表拉取的自检
 python -I server/selftest_push.py             推送令牌的自检（只能在 Linux 上运行）
 python -I server/selftest_wx_screen.py        自动登录脚本里看图那一部分的自检
+python -I server/selftest_token_probe.py      验证令牌的规则（先查一台桩，离线再查另一台）的自检
 python -I tests/tools/rehearse_keepalive.py    自动登录脚本的演练（截屏和鼠标都是假的；不需要 root）
 python -I tests/server/test_server.py         本机的测试用令牌服务和模拟平台
 python -I tools/check_paths.py                核对脚本里的路径

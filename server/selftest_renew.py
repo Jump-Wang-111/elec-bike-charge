@@ -153,6 +153,11 @@ check(rc == 0 and kinds == ["ok renewed_ok"], "截到的令牌写入时间比这
 
 rc, f, kinds = go([CAPTURE()], token=stale())
 check(rc == 0 and kinds == ["ok renewed_ok"] and f.sleeps == [] and not f.mails and "RESULT=renewed_ok" in f.logs, "需要换令牌: 第一次就成功, renewed_ok", kinds)
+check("  验证: code=00 查询成功" in f.logs, "日志里有一行写明截获时的验证结果", [l for l in f.logs if l.startswith("  验证")])
+NOTE = ("验证用的两台桩(F1、F2)都回 code=400 设备处于离线状态!。平台先查令牌, 令牌不对一律回 02(2026-12-22 实测), 所以令牌有效; 账号有没有注册没有验证到")
+rc, f, kinds = go([CAPTURE(msg=NOTE)], token=stale())
+check(rc == 0 and kinds == ["ok renewed_ok"] and not f.mails and any(l == "  验证: code=00 " + NOTE for l in f.logs),
+      "两台验证用的桩都离线(代理程序按规则判成可用): 照常算成功, 验证的说明留在日志里", kinds)
 
 rc, f, kinds = go([NOCAP()] * 3, token=stale(), mp=LOGINFAIL, net=OFF)
 check(rc == 1 and kinds == ["network local_network_down"] * 3 and f.sleeps == [0, 60] and not f.mails and f.state is None

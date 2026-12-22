@@ -35,6 +35,7 @@ mitmproxy 把小程序发往平台的连接接到本机）。
 |---|---|
 | `renew.py` | 续期控制器（`evcharge-renew.timer` 每 20 分钟触发 `evcharge-renew.service`）：让小程序重新登录，代理接到新令牌并推送；失败后马上再试一次，还失败就等 60 秒再试一次，三次都失败就发邮件通知，并区分“本机断网”和“真的故障” |
 | `capture.py` | mitmproxy 脚本（`evcharge-mitm.service`，以 mitm 用户运行 `venv/bin/mitmdump`）：从小程序的登录响应里接到新令牌，验证可用后推送 |
+| `token_probe.py` | 验证一个新令牌能不能用：用它向平台查充电桩的状态。平台先查令牌再查设备（令牌不对一律回 02），所以先查一台桩，回“设备处于离线状态！”就再查另一台；两台都离线时令牌也算有效。`capture.py` 和 `verify_capture.py` 用 |
 | `push_token.py` | 把令牌推送给令牌服务，并确认令牌服务确实存下了它 |
 | `poke.sh`、`find_mp_icon.py` | 在虚拟显示上点开充电小程序（找图标、搜索、点进去），`renew.py` 会调用它们 |
 | `wechat_keepalive.sh` | 微信掉线自愈的登录环节（`evcharge-wechat-keepalive.timer` 每 10 分钟运行一次）：主窗口在就什么都不做；窗口小时只截窗口那一块，交给 `wx_screen.py` 看图，认出绿色的大按钮就点它的实际位置（最多两下），认出二维码界面就不点、把二维码存下来、如实报告“要扫码” |
@@ -43,7 +44,7 @@ mitmproxy 把小程序发往平台的连接接到本机）。
 | `platform_check.py` | 读出服务器上当前安装的小程序用的接口地址，和配置对比；变了就改配置并重装拦截规则 |
 | `iptables.sh` | 把本机发往平台 443 的连接重定向到 mitmproxy（8080），并禁止 mitm 用户的程序去连 8080（`evcharge-redirect.service`） |
 | `notify.py` | 发通知邮件，账号在同目录的 `notify.json`（仅 root 可读） |
-| `verify_capture.py` | 验证接到的令牌：用它实际查一次充电桩状态，并确认令牌服务里就是这一对。输出打码 |
+| `verify_capture.py` | 验证接到的令牌：按 `token_probe.py` 的规则给出结论，再显示第一台桩的原始回答，并确认令牌服务里就是这一对。输出里不带帐号和令牌本身 |
 
 **位置表**
 
@@ -60,6 +61,7 @@ mitmproxy 把小程序发往平台的连接接到本机）。
 | `selftest_fetch_devices.py` | 位置表拉取对令牌的处理 |
 | `selftest_push.py` | 推送令牌、抓取脚本的推送部分、续期控制器接上真实的推送（只能在 Linux 上运行） |
 | `selftest_wx_screen.py` | 看图脚本 `wx_screen.py`：读 PNG、读不了的图要明说、按量出的数字造图判断是哪种界面 |
+| `selftest_token_probe.py` | 验证令牌的规则 `token_probe.py`：平台对两台桩的每一种回答组合、网络错误、读不到平台的接口地址 |
 | `selftest.py` | `find_mp_icon.py` 在各种界面截图上的定位结果（截图在 `tests/fixtures/`，不入库，所以别人克隆下来跑不了这一项） |
 
 用法：`python -I server/<名字>.py`（在项目根目录）。

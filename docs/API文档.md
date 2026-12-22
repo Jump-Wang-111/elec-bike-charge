@@ -115,6 +115,10 @@ openId=...&operatorId=100664&timestamp=<ms>&latitudeAndLongitude=<经度>,<纬�
   也有设备在两次查询之间变成离线。所以两次查询的空闲数对不上时，先看两次查询隔了多久。
 - `deviceStatus` 为“离线”的设备，用 `chargingBike.do` 查会返回 400 “设备处于离线状态!”。
   另有一台 `deviceStatus` 为“在线”的设备返回 400 “该设备不支持计量模式”（`data` 里带着 `channelMap`）。
+- **平台先查令牌，再查设备**（2026-12-22 实测，服务器直连）：不带令牌、乱编的令牌、已经被换掉的令牌，查哪一台桩（在线的、离线的、不存在的编号）都回
+  `{"code":"02","msg":"用户令牌校验失败"}`；只有有效的令牌才得到和桩有关的回答（在线 00；离线 400 “设备处于离线状态!”；不存在的编号 400 “设备未登记，请等待登记后再操作!”）。
+  有效的令牌配上别的帐号（openId）也回 02。`getNearDevice.do`、`userMainPage.do` 对这三种无效的令牌同样回 02。
+  续期时验证新令牌靠的就是这一条（契约文档第二章“续期”）。
 - `chargingBike.do` 成功时 `data` 的字段：GID、balance、channelMap、chargeOption、chargeType、companyName、
   deviceModel、deviceName、payType、rateList、serviceTelphone、siteName（值都是“默认场地”）、unitAmount 等。
 

@@ -36,7 +36,7 @@ MANIFEST_FILE = '/tmp/evcharge_sync_manifest.tsv'
 # 改了这些文件, 正在运行的服务要重启才用得上。其余的脚本由定时器每次重新运行, 换了文件下一次运行就是新的
 RESTART = {
     'token_store': ('token_store.py', 'access_key.py', 'piles_rules.py', 'platform_addr.py', 'systemd/token_store.service'),
-    'evcharge-mitm': ('capture.py', 'push_token.py', 'platform_addr.py', 'access_key.py', 'systemd/evcharge-mitm.service'),
+    'evcharge-mitm': ('capture.py', 'token_probe.py', 'push_token.py', 'platform_addr.py', 'access_key.py', 'systemd/evcharge-mitm.service'),
     'evcharge-redirect': ('iptables.sh', 'systemd/evcharge-redirect.service'),
 }
 # 改了这两个单元文件时只提示、不自动重启: 重启会打断服务器上的微信

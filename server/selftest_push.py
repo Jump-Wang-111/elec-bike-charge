@@ -2,7 +2,7 @@
 
 用一个模拟的令牌服务(本机随机端口上的一个小 HTTP 服务)测, 不连真实的令牌服务, 也不连平台。
 只能在 Linux 上运行(push_token.py 用了文件锁); 在 WSL 或服务器上运行, 不需要任何密钥文件(密钥在测试里换成测试密钥):
-    python3 selftest_push.py [这些脚本所在的目录: push_token.py、access_key.py、platform_addr.py、capture.py、renew.py]
+    python3 selftest_push.py [这些脚本所在的目录: push_token.py、access_key.py、platform_addr.py、token_probe.py、capture.py、renew.py]
 """
 import http.server
 import json
@@ -18,7 +18,8 @@ import types
 HERE = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 import push_token  # noqa: E402
-import platform_addr  # noqa: E402     # capture.py 会 import 它
+import platform_addr  # noqa: E402
+import token_probe  # noqa: E402     # capture.py 从 token_probe.py 拿 probe(这里会把它换成不连平台的假函数)
 
 KEY = "selftest-key-0123456789"
 TMP = tempfile.mkdtemp(prefix="evcharge_selftest_push_")
