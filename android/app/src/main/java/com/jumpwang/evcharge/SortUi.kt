@@ -79,16 +79,16 @@ fun SortMenuButton(mode: SortMode, running: Boolean, tint: Color, onPick: (SortM
 fun locationLine(fix: Fix, waiting: Boolean = false): String {
     val accuracy = if (fix.accuracyM == Float.POSITIVE_INFINITY) "精度未知"
                    else "精度约 ${Math.round(fix.accuracyM)} 米"
-    val warn = if (fix.accuracyM >= 300) "，相距不远的桩先后可能不准" else ""
+    val warn = if (fix.accuracyM >= 300) "，距离相近的桩排序可能不准" else ""
     val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(fix.atMs))
-    val stillWaiting = if (waiting) " · 还在等 GPS 的结果" else ""
-    return "按距离排序 · 我的位置$accuracy（${Locator.label(fix.provider)}）$warn · $time$stillWaiting"
+    val stillWaiting = if (waiting) " · 还在等 GPS 定位" else ""
+    return "按距离排序 · 我的位置：$accuracy（${Locator.label(fix.provider)}）$warn · $time$stillWaiting"
 }
 
 /** 正在取位置时首页顶上的一行说明。还没取到时写最多等多久; 已经用网络定位排过一次时写还在等 GPS */
 fun locatingLine(fix: Fix?): String =
-    if (fix == null) "正在取位置（从点下去算最多等 ${Locator.WAIT_MS / 1000} 秒）…"
-    else "已经按${Locator.label(fix.provider)}的位置排好，还在等 GPS 的结果"
+    if (fix == null) "正在定位（从点击起最多等 ${Locator.WAIT_MS / 1000} 秒）…"
+    else "已先按${Locator.label(fix.provider)}的位置排好，还在等 GPS 定位"
 
 /** 取不到位置时显示的一条: 原因, 可以做的事(一到两件, 没有就不显示按钮), 关闭。
  *  只有一件事时按钮和文字在同一行(原来的样子); 有两件事时按钮放在文字下面一行 */

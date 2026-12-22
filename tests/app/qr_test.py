@@ -8,11 +8,11 @@ App 的服务器地址是 http://10.0.2.2:18735/?key=selftest-key-0123456789; �
 相册: 每个用例之前先把测试用的图片从相册里删掉, 只推进这一张, 系统的选图界面里最新的照片排在第一个。
 用例(每个都从冷启动开始):
   1 真实的照片   用户师弟拍的第二食堂的照片(暗、码小; 文件不在时如实写"跳过")
-  2 插口码       生成的 c= 码 -> "识别成功：插口码 …(属于一台充电桩)" -> 添加 -> 卡片"理工大学第二食堂"
+  2 插口码       生成的 c= 码 -> "识别成功：插口码 …(对应一台充电桩)" -> 添加 -> 卡片"理工大学第二食堂"
   3 设备码       生成的 q= 码 -> "识别成功：设备码 …" -> 添加 -> 卡片是对应的那台
-  4 重复添加     已经加过的插口码再扫一次: 提示"该充电桩已添加过", 不能再添加
+  4 重复添加     已经加过的插口码再扫一次: 提示"这台充电桩已经加过了", 不能再添加
   5 平台不认识   平台回"设备未注册": 对话框里写明, 没有添加
-  6 不是充电桩的二维码: 提示"不是充电桩二维码（或未能识别）"
+  6 不是充电桩的二维码: 提示"不是充电桩二维码（或没识别出来）"
   7 启动时解析   设置里只有一条记录: 插口码、没有编号 -> 启动后按插口码解析, 卡片显示状态
   8 旧格式的记录 记录里没有"码的类型"这一项(1.3.2 之前存的) -> 照旧当设备码解析
 用法(在项目根目录): python -I tests/app/qr_test.py
@@ -87,7 +87,7 @@ def focus():
 
 
 def card_texts(name):
-    """首页上名字是 name 的那张卡片区域里的状态文字(空闲 N/M、满员 M); 卡片不在屏幕上返回 None"""
+    """首页上名字是 name 的那张卡片区域里的状态文字(空闲 N/M、已满 M); 卡片不在屏幕上返回 None"""
     ns = nodes()
     head = [n for n in ns if n[0] == name]
     if not head:
@@ -96,7 +96,7 @@ def card_texts(name):
     btns = sorted(n[3] for n in ns if n[1] == '刷新' and n[3] >= y - 80)
     y2 = btns[1] if len(btns) > 1 else 10 ** 6
     region = [n[0] for n in ns if y - 80 <= n[3] < y2 - 80]
-    return [t for t in region if t.startswith(('空闲 ', '满员 '))], [t for t in region if '失败' in t or '正在重试' in t or '点击右上角' in t]
+    return [t for t in region if t.startswith(('空闲 ', '已满 '))], [t for t in region if '失败' in t or '正在重试' in t or '点右上角刷新' in t]
 
 
 def set_stations(stations):
@@ -186,7 +186,7 @@ def pick_photo():
 
 def decoded(kind, code):
     """对话框里"识别成功"的那一行应当是什么"""
-    return '识别成功：插口码 %s（属于一台充电桩）' % code if kind == 'channel' else '识别成功：设备码 %s' % code
+    return '识别成功：插口码 %s（对应一台充电桩）' % code if kind == 'channel' else '识别成功：设备码 %s' % code
 
 
 def wait_card(name, timeout=40):
@@ -255,7 +255,7 @@ def main():
     case_add('3 生成的设备码', 'qr_device.png', 'device', QR_D, expect_added(QR_D_NAME, QR_D_GID, 'device', QR_D), stations=[])
     # 4 重复添加: 上一例的记录还在, 再扫同一个设备码
     def expect_dup(kind_, code_, m):
-        check(decoded(kind_, code_) in texts() and any('该充电桩已添加过' in t and QR_D_NAME in t for t in texts()), '再扫已经加过的码: 提示"该充电桩已添加过：「%s」"' % QR_D_NAME,
+        check(decoded(kind_, code_) in texts() and any('这台充电桩已经加过了' in t and QR_D_NAME in t for t in texts()), '再扫已经加过的码: 提示"这台充电桩已经加过了：「%s」"' % QR_D_NAME,
               str([t for t in texts() if '已添加' in t][:1]))
         ns = nodes()
         add = [n for n in ns if n[0] == '添加']
@@ -271,8 +271,8 @@ def main():
         check(decoded(kind_, code_) in texts(), '识别出了插口码', '')
         n0 = len(stations() or [])
         check(bool(drive.tap('添加')), '点了"添加"', '')
-        ts, el = wait(lambda ts: any('平台查无此设备' in t for t in ts), 30)
-        check(any('平台查无此设备' in t and '设备未注册' in t for t in ts), '对话框里写明"平台查无此设备（设备未注册）"', '%.1f 秒 %s' % (el, [t for t in ts if '查无' in t][:1]))
+        ts, el = wait(lambda ts: any('没能通过平台核实这个码' in t for t in ts), 30)
+        check(any('没能通过平台核实这个码' in t and '设备未注册' in t for t in ts), '对话框里写明"没能通过平台核实这个码（设备未注册）"', '%.1f 秒 %s' % (el, [t for t in ts if '找不到这台充电桩' in t][:1]))
         check(len(stations() or []) == n0, '没有添加', '')
         calls = qr_calls(m)
         check(calls == [('channel', '0000000000000001')], '模拟平台收到 1 次扫码查询, 类型 channel', str(calls))
@@ -280,7 +280,7 @@ def main():
     case_add('5 平台不认识的插口码', 'qr_channel_unknown.png', 'channel', '0000000000000001', expect_unknown, stations=[])
     # 6 不是充电桩的二维码
     def expect_not(kind_, code_, m):
-        check(any('不是充电桩二维码' in t for t in texts()), '提示"不是充电桩二维码（或未能识别）"', str([t for t in texts() if '不是' in t][:1]))
+        check(any('不是充电桩二维码' in t for t in texts()), '提示"不是充电桩二维码（或没识别出来）"', str([t for t in texts() if '不是' in t][:1]))
         check(qr_calls(m) == [], '没有向服务器发查询', '')
         drive.sh('input', 'keyevent', '4')
     case_add('6 不是充电桩的二维码', 'qr_other.png', None, None, expect_not, stations=[])

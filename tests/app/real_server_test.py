@@ -83,8 +83,8 @@ def card_states():
         region = [n[0] for n in ts if y - 80 <= n[3] < y1 - 80]
         out.append((
             region[0] if region else '',
-            next((t for t in region if t.startswith(('空闲 ', '满员 '))), ''),
-            next((t for t in region if '正在重试' in t or '刷新失败' in t or '点击右上角刷新按钮' in t), ''),
+            next((t for t in region if t.startswith(('空闲 ', '已满 '))), ''),
+            next((t for t in region if '正在重试' in t or '刷新失败' in t or '点右上角刷新' in t), ''),
         ))
     return out
 
@@ -125,9 +125,9 @@ if not any(t.startswith('全校充电桩') for t in texts()):
 if drive.tap_part('全校充电桩'):
     ts, el = wait(lambda ts: any(SCHOOL_N in t for t in ts) and not any('正在重试' in t for t in ts), 90)
     line = [t for t in ts if SCHOOL_N in t]
-    # 2026-12-02 起服务器按编号补查名单里附近查询没有返回的桩: 顶部不再有"平台没有返回 N 台"
-    check(len(line) > 0 and not any('名单没有' in t for t in ts) and not any('平台没有返回' in t for t in line),
-          '全校页: 显示"%s"(名单是从真实服务器取的), 没有"没有取到/没有更新"和"平台没有返回"的提示' % SCHOOL_N,
+    # 2026-12-02 起服务器按编号补查名单里附近查询没有返回的桩: 顶部不再有"平台没给出其中 N 台的状态"
+    check(len(line) > 0 and not any('名单没有' in t for t in ts) and not any('平台没给出其中' in t for t in line),
+          '全校页: 显示"%s"(名单是从真实服务器取的), 没有"没有取到/没有更新"和"平台没给出其中"的提示' % SCHOOL_N,
           '%.1f 秒 %s' % (el, line[:1]))
     drive.shot('real_school')
     drive.tapdesc('关闭')
@@ -152,7 +152,7 @@ if found:
         time.sleep(0.8)
     check(tapped, '设置: 点了"检查更新"', '')
     ts, el = wait(lambda ts: any(t == '已是最新版本' for t in ts), 60)
-    line = [t for t in texts() if '最新版本' in t or '有新版本' in t or '检查更新失败' in t or '没有成功' in t]
+    line = [t for t in texts() if '最新版本' in t or '有新版本' in t or '检查更新失败' in t or '连接服务器失败' in t]
     check(len(ts) > 0, '设置: 手动检查更新的结果是"已是最新版本"(装的是 %s, 服务器上发布的版本不比它新)' % APP_NAME, '%.1f 秒 %s' % (el, line[:1]))
     drive.shot('real_settings_update')
     sh('input', 'keyevent', '4')          # 关掉设置对话框

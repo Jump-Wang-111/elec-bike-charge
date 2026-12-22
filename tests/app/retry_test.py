@@ -215,7 +215,7 @@ def open_school():
 def cards_done(ts, visible=1):
     """首页: 屏幕上看得见的卡片都不在加载、没有在重试、没有失败, 并且至少有 visible 张显示出了空闲数。
     (模拟器一屏只放得下两三张卡片, 看不见的那几张这里管不到)"""
-    return (sum(1 for t in ts if t.startswith('空闲 ') or t.startswith('满员 ')) >= visible
+    return (sum(1 for t in ts if t.startswith('空闲 ') or t.startswith('已满 ')) >= visible
             and not any('正在重试' in t or '刷新失败' in t or '点击右上角刷新按钮' in t for t in ts))
 
 
@@ -316,8 +316,8 @@ def s_retry_success():
     check(ok and el < 25, '4 次失败后第 5 次成功: 最终显示新的概况', '%.1f 秒' % el)
     check(3 in nums and 4 in nums and max(nums or [0]) == 4, '界面上写明了正在重试、第几次(读一次界面要 1~2 秒, 第 1、2 次各只停留 1、2 秒, 不要求一定读到)', str(nums))
     reasons = retry_reasons(seen)
-    check(any('HTTP 504' in r for r in reasons) and any('应答没有传完' in r for r in reasons),
-          '重试的那一行写了原因(第 3 次"应答没有传完"、第 4 次"HTTP 504"各停留 4 秒和 8 秒, 读到了; 第 1、2 次各只停留 1 秒和 2 秒, 不要求读到)', str(reasons)[:200])
+    check(any('HTTP 504' in r for r in reasons) and any('没有收完服务器的回复' in r for r in reasons),
+          '重试的那一行写了原因(第 3 次"没有收完服务器的回复"、第 4 次"HTTP 504"各停留 4 秒和 8 秒, 读到了; 第 1、2 次各只停留 1 秒和 2 秒, 不要求读到)', str(reasons)[:200])
     a = actions(since(PLOG, m), OVERVIEW)
     check([x[0] for x in a] == ['503', 'close', 'truncate', '504', 'ok'] and a[-1] == ('ok', '200'), '故障代理看到的: 503、断开、截断、504, 然后正常', str(a))
     check(actions(since(PLOG, m), '/fixes') == [('ok', '200')], '同时发的"取现场记录"没有受影响(故障只对概况接口生效)', '')
@@ -480,8 +480,8 @@ def s_no_server():
     prefs.write(prefs.read().replace('<string name="relayUrl">%s</string>' % RELAY, '<string name="relayUrl"></string>'))
     m = mark(PLOG)
     drive.launch(settle=1)
-    ts, el = wait_texts(lambda ts: sum(1 for t in ts if '还没有配置服务器地址' in t) >= 4, 20)
-    check(len(ts) > 0, '没有配置服务器地址: 每张卡片都写明要去设置里填写', '%.1f 秒' % el)
+    ts, el = wait_texts(lambda ts: sum(1 for t in ts if '还没有填服务器地址' in t) >= 4, 20)
+    check(len(ts) > 0, '还没有填服务器地址: 每张卡片都写明要去设置里填写', '%.1f 秒' % el)
     check(since(PLOG, m) == [], '没有配置地址时一个请求都没有发', str(len(since(PLOG, m))))
     if not ts:
         shot('no_server')

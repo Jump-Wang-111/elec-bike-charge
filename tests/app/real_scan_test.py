@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """在模拟器上对真实服务器走一遍"扫码添加充电桩"(App 1.3.2 认插口码), 用的是用户师弟拍的真实照片(第二食堂 2 号插口)。
 除了这一步必要的查询(经服务器向平台核实插口码、查这台桩的状态)之外不写任何东西; 照片只推进模拟器的相册, 用完删掉。
-做法: 桩列表清空 -> 首页"添加充电桩" -> 从相册选这张照片 -> 对话框应写"识别成功：插口码 0000000000054473（属于一台充电桩）"
+做法: 桩列表清空 -> 首页"添加充电桩" -> 从相册选这张照片 -> 对话框应写"识别成功：插口码 0000000000054473（对应一台充电桩）"
       -> "添加" -> 卡片应自动叫"理工大学第二食堂"(平台上的设备名)并显示出状态 -> 设置里的记录: 码、类型 channel、编号 FFFF000102048259。
 前提: 模拟器已启动, 装着要测的版本; tests/app/set_real_relay.py 能把服务器地址指向真实服务器(密钥不显示);
       照片在(不在就如实写跳过, 退出码 2)。
@@ -63,7 +63,7 @@ def card(name):
         return None
     y = head[0][3]
     region = [n[0] for n in ns if y - 80 <= n[3] < y + 900]
-    return [t for t in region if t.startswith(('空闲 ', '满员 ', '离线'))], [t for t in region if '失败' in t or '正在重试' in t]
+    return [t for t in region if t.startswith(('空闲 ', '已满 ', '离线'))], [t for t in region if '失败' in t or '正在重试' in t]
 
 
 def adb(*a):
@@ -117,7 +117,7 @@ while time.time() - t0 < 20 and not hit:
 check(bool(hit), '选图界面里有照片', '')
 if hit:
     drive.sh('input', 'tap', str(hit[0][2]), str(hit[0][3]))
-want = '识别成功：插口码 %s（属于一台充电桩）' % QR_C
+want = '识别成功：插口码 %s（对应一台充电桩）' % QR_C
 ts, el = wait(lambda ts: want in ts, 40)
 check(want in ts, '对话框里写着"%s"' % want, '%.1f 秒' % el)
 check(bool(drive.tap('添加')), '点了"添加"', '')

@@ -166,14 +166,14 @@ object Api {
     /** "请求没有完成"的原因写成一句用户能看懂的话, 后面带异常的原样描述 */
     private fun transportReason(e: IOException, deadline: Long): String {
         val what = when {
-            System.nanoTime() >= deadline -> "已到 45 秒上限，请求被掐断"
-            e is java.net.UnknownHostException -> "服务器地址解析不了"
+            System.nanoTime() >= deadline -> "已到 45 秒上限，请求已停止"
+            e is java.net.UnknownHostException -> "找不到这个服务器地址"
             e is java.net.SocketTimeoutException && (e.message ?: "").contains("connect") ->
                 "5 秒内没有连上服务器"
-            e is java.net.SocketTimeoutException -> "15 秒内服务器没有回完应答"
+            e is java.net.SocketTimeoutException -> "15 秒内没有收到服务器完整回复"
             e is java.net.ConnectException -> "连不上服务器"
             e is java.io.EOFException || (e.message ?: "").contains("unexpected end of stream", ignoreCase = true) ->
-                "服务器的应答没有传完"
+                "没有收完服务器的回复"
             else -> "连接中途出了问题"
         }
         return "$what（${describe(e)}）"
@@ -196,8 +196,8 @@ object Api {
             .add("qrCode", qrDevice)
             .build()
         val d = platform(baseUrl, "getChargingBikeByQrCode.do", body, onRetry).optJSONObject("data")
-            ?: throw IllegalStateException("设备不存在")
-        val gid = d.optString("GID").ifEmpty { throw IllegalStateException("设备无GID") }
+            ?: throw IllegalStateException("找不到这台充电桩")
+        val gid = d.optString("GID").ifEmpty { throw IllegalStateException("这台充电桩缺少编号信息") }
         return gid to d.optString("operatorId")
     }
 
@@ -211,7 +211,7 @@ object Api {
             .add("GID", gid)
             .build()
         val d = platform(baseUrl, "chargingBike.do", body, onRetry).optJSONObject("data")
-            ?: throw IllegalStateException("无数据")
+            ?: throw IllegalStateException("暂无数据")
         val cm = d.optJSONObject("channelMap") ?: JSONObject()
         val channels = mutableListOf<Channel>()
         for (key in cm.keys()) {
@@ -316,7 +316,7 @@ object Api {
             throw NetworkException(msg.ifEmpty { "服务器返回 HTTP $code" })
         }
         val devices = try { JSONObject(text).optJSONObject("devices") } catch (e: Exception) { null }
-            ?: throw IllegalStateException("位置表格式异常")
+            ?: throw IllegalStateException("位置表格式不对")
         val out = HashMap<String, DeviceLocation>()
         for (gid in devices.keys()) {
             val o = devices.optJSONObject(gid) ?: continue
@@ -345,7 +345,7 @@ object Api {
         return try {
             parseFixes(text)
         } catch (e: IllegalStateException) {
-            throw NetworkException(e.message ?: "位置记录格式异常")
+            throw NetworkException(e.message ?: "现场记录格式不对")
         }
     }
 
@@ -372,7 +372,7 @@ object Api {
         return try {
             parseUploadedFix(gid, text)
         } catch (e: IllegalStateException) {
-            throw NetworkException(e.message ?: "位置记录格式异常")
+            throw NetworkException(e.message ?: "现场记录格式不对")
         }
     }
 
@@ -389,7 +389,7 @@ object Api {
         return try {
             parseLatestRelease(text)
         } catch (e: IllegalStateException) {
-            throw NetworkException(e.message ?: "版本信息格式异常")
+            throw NetworkException(e.message ?: "版本信息格式不对")
         }
     }
 
@@ -415,7 +415,7 @@ object Api {
         return try {
             parseSchoolPiles(text)
         } catch (e: IllegalStateException) {
-            throw NetworkException(e.message ?: "名单格式异常")
+            throw NetworkException(e.message ?: "名单格式不对")
         }
     }
 

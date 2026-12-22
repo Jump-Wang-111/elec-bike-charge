@@ -33,11 +33,11 @@ data class PileFix(
     val namesText: String? get() = names.joinToString("、").ifEmpty { null }
 
     /** "由 张三、李四 提供"; 都没署名时写明是几条未署名的记录 */
-    val byText: String get() = namesText?.let { "由 $it 提供" } ?: "由 $n 条未署名的记录提供"
+    val byText: String get() = namesText?.let { "由 $it 提供" } ?: "由 $n 条没留名的记录提供"
 
     /** "最多的一组 3 条（张三、李四）": 都没署名时括号里写几条未署名 */
     val topText: String
-        get() = "最多的一组 $n 条" + (namesText?.let { "（$it）" } ?: "（都未署名）")
+        get() = "最多的一组 $n 条" + (namesText?.let { "（$it）" } ?: "（都没留名）")
 
     /** 其余没有采用的记录, 没有时是 null */
     val restText: String? get() = if (others == 0) null else "另有 $others 条在约 ${Geo.formatDistance(farM)}外，没有采用"
@@ -49,7 +49,7 @@ data class PileFix(
     companion object {
         /** 从服务器给的或本机存的一个 JSON 对象里读。缺字段或类型不对时抛异常 */
         fun fromJson(gid: String, o: JSONObject?): PileFix {
-            if (o == null) throw IllegalStateException("位置记录格式异常（$gid）")
+            if (o == null) throw IllegalStateException("现场记录格式不对（$gid）")
             try {
                 val arr = o.getJSONArray("names")
                 return PileFix(
@@ -63,7 +63,7 @@ data class PileFix(
                     updated = o.getLong("updated"),
                 )
             } catch (e: Exception) {
-                throw IllegalStateException("位置记录格式异常（$gid）")
+                throw IllegalStateException("现场记录格式不对（$gid）")
             }
         }
     }
@@ -77,9 +77,9 @@ internal fun SchoolPile.withFix(f: PileFix?): SchoolPile = if (f == null) this e
 /** 把令牌服务对 GET /fixes 的回应读成一张表(桩编号 -> 结果)。任何一处格式不对都抛异常, 不悄悄跳过 */
 internal fun parseFixes(text: String): Map<String, PileFix> {
     val o = try { JSONObject(text) } catch (e: Exception) { null }
-        ?: throw IllegalStateException("位置记录格式异常")
-    if (!o.optBoolean("ok")) throw IllegalStateException(o.optString("msg").ifEmpty { "令牌服务没有说明原因" })
-    val all = o.optJSONObject("fixes") ?: throw IllegalStateException("位置记录格式异常")
+        ?: throw IllegalStateException("现场记录格式不对")
+    if (!o.optBoolean("ok")) throw IllegalStateException(o.optString("msg").ifEmpty { "服务器没有说明原因" })
+    val all = o.optJSONObject("fixes") ?: throw IllegalStateException("现场记录格式不对")
     val out = HashMap<String, PileFix>()
     for (gid in all.keys()) out[gid] = PileFix.fromJson(gid, all.optJSONObject(gid))
     return out
@@ -88,8 +88,8 @@ internal fun parseFixes(text: String): Map<String, PileFix> {
 /** 把上传一条记录之后服务器的回应(这一台桩的结果)读出来 */
 internal fun parseUploadedFix(gid: String, text: String): PileFix {
     val o = try { JSONObject(text) } catch (e: Exception) { null }
-        ?: throw IllegalStateException("位置记录格式异常")
-    if (!o.optBoolean("ok") || o.optString("gid") != gid) throw IllegalStateException("位置记录格式异常")
+        ?: throw IllegalStateException("现场记录格式不对")
+    if (!o.optBoolean("ok") || o.optString("gid") != gid) throw IllegalStateException("现场记录格式不对")
     return PileFix.fromJson(gid, o)
 }
 

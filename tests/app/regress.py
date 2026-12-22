@@ -107,7 +107,7 @@ def home_cards():
         y2 = ys[i + 1] if i + 1 < len(ys) else y + 700
         region = [n2 for n2 in ns if y - 80 <= n2[3] < y2 - 80 and n2[0]]
         name = region[0][0] if region else ''
-        st = next((n2[0] for n2 in region if n2[0].startswith(('空闲 ', '满员 '))), '')
+        st = next((n2[0] for n2 in region if n2[0].startswith(('空闲 ', '已满 '))), '')
         upd = next((n2[0] for n2 in region if n2[0].startswith('更新于 ')), '')
         if name:
             out[name] = '%s | %s' % (st, upd)
@@ -161,7 +161,7 @@ def prepare():
     report(ok and drive.tap('全校充电桩'), '打开全校页')
     time.sleep(3.0)
     added = []
-    # 逐行试: 加进去之后这一行会变成"已在主列表里", 所以每一轮都找还没加过的行
+    # 逐行试: 加进去之后这一行会变成"已在我的桩里", 所以每一轮都找还没加过的行
     for y in [n[3] for n in drive.nodes() if n[1] == '展开']:
         if len(added) >= 3:
             break
@@ -275,7 +275,7 @@ def record():
     report(drive.tap('记录这台桩的位置'), '卡片菜单里的"记录这台桩的位置"', name)
     time.sleep(2.0)
     ts = drive.texts()
-    report(all(k in ' '.join(ts) for k in ('现场记录位置', '名字（选填）', '开始定位', '上传的内容和规则')), '记录页面的说明都在')
+    report(any(t == '现场记录' for t in ts) and all(k in ' '.join(ts) for k in ('名字（选填）', '开始定位', '上传的内容和规则')), '记录页面的说明都在')
     rc, out = run('tests/app/locate.py', '开始定位', '5')
     ts = drive.texts()
     line = [t for t in ts if t.startswith('这次的位置')]

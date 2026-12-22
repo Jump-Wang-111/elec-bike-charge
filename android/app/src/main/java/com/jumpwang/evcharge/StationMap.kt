@@ -84,7 +84,7 @@ private fun installOfflineTiles(context: Context): File {
         }
         val tmp = File(context.filesDir, "$TILES_ASSET.tmp")
         context.assets.open(TILES_ASSET).use { input -> tmp.outputStream().use { input.copyTo(it) } }
-        check(tmp.renameTo(out)) { "无法写入离线地图" }
+        check(tmp.renameTo(out)) { "无法保存离线地图" }
     }
     return out
 }
@@ -152,7 +152,7 @@ private fun buildMap(context: Context, stations: List<Station>, target: Station?
                 if (dot == null) dot = recordedDot(context)
                 setIcon(dot)
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)   // 圆点没有针尖, 中心对准坐标
-                snippet = "现场记录：" + (f.namesText ?: "${f.n} 条未署名")
+                snippet = "现场记录：" + (f.namesText ?: "${f.n} 条没留名")
             } else {
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)   // 针尖对准坐标
                 snippet = s.address ?: ""
@@ -276,7 +276,7 @@ fun StationMapScreen(
                             Text(it, fontSize = 12.sp, color = Color.Gray, modifier = Modifier.padding(top = 2.dp))
                         }
                         if (targetFix.tied) {
-                            Text("记录不一致：最多和第二多的两组一样多，需要更多人记录",
+                            Text("记录不一致：前两组记录数一样多，需要更多人记录",
                                 fontSize = 12.sp, color = Color(0xFFCC3322), modifier = Modifier.padding(top = 2.dp))
                         }
                     } else {
@@ -284,7 +284,7 @@ fun StationMapScreen(
                             fontSize = 13.sp, color = Color.Gray)
                     }
                     if (onRecord != null && target.gid != null) {
-                        TextButton(onClick = { onRecord(target) }) { Text("我就在桩旁，记录位置", color = FreeFg) }
+                        TextButton(onClick = { onRecord(target) }) { Text("我在桩旁，记录位置", color = FreeFg) }
                     }
                 }
             }

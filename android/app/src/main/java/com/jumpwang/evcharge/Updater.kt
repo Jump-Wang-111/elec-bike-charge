@@ -45,7 +45,7 @@ internal fun versionCode(context: Context): Long = try {
 /** 解析 /app/latest 的回应。还没有发布过时返回 null; 格式不对抛 IllegalStateException */
 internal fun parseLatestRelease(text: String): AppRelease? {
     val o = JSONObject(text)
-    if (!o.optBoolean("ok")) throw IllegalStateException(o.optString("msg").ifEmpty { "令牌服务没有说明原因" })
+    if (!o.optBoolean("ok")) throw IllegalStateException(o.optString("msg").ifEmpty { "服务器没有说明原因" })
     if (o.isNull("release")) return null
     val r = o.getJSONObject("release")
     val rel = try {
@@ -58,7 +58,7 @@ internal fun parseLatestRelease(text: String): AppRelease? {
             published = r.getString("published"),
         )
     } catch (e: org.json.JSONException) {
-        throw IllegalStateException("版本信息格式异常（缺字段或字段类型不对：${e.message}）")
+        throw IllegalStateException("版本信息格式不对（缺少内容或类型不对：${e.message}）")
     }
     if (rel.versionCode <= 0 || rel.size <= 0 || rel.sha256.length != 64) throw IllegalStateException("版本信息的内容不对")
     return rel
@@ -394,28 +394,28 @@ object Updater {
         val resp = try {
             call.execute()
         } catch (e: IOException) {
-            return Fetch.Retry("请求令牌服务没有成功（${describe(e)}，用时 ${elapsedSec(t0)} 秒）")
+            return Fetch.Retry("连接服务器失败（${describe(e)}，用时 ${elapsedSec(t0)} 秒）")
         }
         try {
             resp.use { r ->
                 fun reason() = try { JSONObject(r.body?.string() ?: "").optString("msg") } catch (e: Exception) { "" }
                 if (r.code == 403 || r.code == 404 || r.code == 416) {
-                    return Fetch.Stop(reason().ifEmpty { "令牌服务返回 HTTP ${r.code}" })
+                    return Fetch.Stop(reason().ifEmpty { "服务器返回错误（HTTP ${r.code}）" })
                 }
                 if (r.code != 200 && r.code != 206) {
-                    return Fetch.Retry(reason().ifEmpty { "令牌服务返回 HTTP ${r.code}" })
+                    return Fetch.Retry(reason().ifEmpty { "服务器返回错误（HTTP ${r.code}）" })
                 }
                 if (from > 0 && r.code != 206) {
-                    return Fetch.Stop("要求从第 $from 个字节接着下，令牌服务却回了 HTTP ${r.code}")
+                    return Fetch.Stop("试图从第 $from 个字节接着下载，但服务器返回错误（HTTP ${r.code}）")
                 }
                 if (from == 0L && r.code != 200) {
-                    return Fetch.Stop("要的是整个安装包，令牌服务却回了 HTTP ${r.code}")
+                    return Fetch.Stop("请求下载完整安装包，但服务器返回错误（HTTP ${r.code}）")
                 }
-                val body = r.body ?: return Fetch.Stop("令牌服务没有返回内容（HTTP ${r.code}）")
+                val body = r.body ?: return Fetch.Stop("服务器没有返回安装包内容（HTTP ${r.code}）")
                 val total = if (r.code == 206) r.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: -1L
                 else body.contentLength()
                 if (total != rel.size) {
-                    return Fetch.Stop("安装包的大小和版本信息对不上（回应里是 $total 字节，版本信息里是 ${rel.size} 字节），没有下载")
+                    return Fetch.Stop("安装包大小和版本信息对不上（服务器给的是 $total 字节，版本信息写的是 ${rel.size} 字节），没有下载")
                 }
                 var received = from
                 // 建目录、打开文件出错是手机存储的问题, 不该重试; 读网络出错才是"连接断了"
@@ -423,7 +423,7 @@ object Updater {
                     part.parentFile?.mkdirs()
                     FileOutputStream(part, from > 0)
                 } catch (e: IOException) {
-                    return Fetch.Stop("写不进手机存储（${describe(e)}）")
+                    return Fetch.Stop("无法保存到手机（${describe(e)}）")
                 }
                 out.use { o ->
                     val input = body.byteStream()
@@ -432,25 +432,25 @@ object Updater {
                         val n = try {
                             input.read(buf)
                         } catch (e: IOException) {
-                            return Fetch.Retry("令牌服务的回应没有传完（${describe(e)}）")
+                            return Fetch.Retry("服务器的数据没有传完（${describe(e)}）")
                         }
                         if (n < 0) break
                         try {
                             o.write(buf, 0, n)
                         } catch (e: IOException) {
-                            return Fetch.Stop("写不进手机存储（${describe(e)}）")
+                            return Fetch.Stop("无法保存到手机（${describe(e)}）")
                         }
                         received += n
-                        if (received > rel.size) return Fetch.Stop("下载到的比版本信息说的多，这个文件不能用")
+                        if (received > rel.size) return Fetch.Stop("下载的文件比版本信息里写的还大，这个文件不能用")
                         onProgress(received)
                     }
                     try {
                         o.fd.sync()
                     } catch (e: IOException) {
-                        return Fetch.Stop("写不进手机存储（${describe(e)}）")
+                        return Fetch.Stop("无法保存到手机（${describe(e)}）")
                     }
                 }
-                if (received != rel.size) return Fetch.Retry("连接断了，只收到 $received / ${rel.size} 字节")
+                if (received != rel.size) return Fetch.Retry("连接断了，只下载了 $received / ${rel.size} 字节")
                 return Fetch.Done
             }
         } finally {
@@ -485,7 +485,7 @@ object Updater {
         }
         val apk = File(part.parentFile, rel.sha256 + ".apk")
         if (apk.exists()) apk.delete()
-        if (!part.renameTo(apk)) return Verify.Problem("安装包写不进手机存储（改名没有成功）：${part.name}")
+        if (!part.renameTo(apk)) return Verify.Problem("安装包无法保存到手机（重命名失败：${part.name}）")
         return Verify.Ok
     }
 
@@ -498,7 +498,7 @@ object Updater {
             ?: return "下载下来的文件不是有效的安装包，已经删掉。请告诉维护这个 App 的同学。"
         val version = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
         if (version != rel.versionCode) {
-            return "新版本安装包里的版本号是 $version，和服务器说的 ${rel.versionCode} 不一样，不能安装。已经删掉。"
+            return "新版本安装包里的版本号是 $version，和服务器说的 ${rel.versionCode} 不一样，不能安装，已经删掉。"
         }
         val mine = pm.getPackageInfo(context.packageName, flags)
         val signers = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners
@@ -537,7 +537,7 @@ internal fun updateBannerText(check: CheckState, job: JobState, snoozedVersion: 
 
 /** 设置页"更新"下面那一行状态 */
 internal fun updateStatusText(check: CheckState, job: JobState, hasServer: Boolean): String {
-    if (!hasServer) return "还没有配置令牌服务地址，不能检查更新"
+    if (!hasServer) return "还没有填服务器地址，不能检查更新"
     val c = (check as? CheckState.Running)?.previous ?: check
     return when (c) {
         CheckState.None -> if (check is CheckState.Running) "正在检查…" else "还没有检查过"

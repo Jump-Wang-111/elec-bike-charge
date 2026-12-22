@@ -1,4 +1,4 @@
-"""往模拟器的模拟定位来源里放一个位置(测试"按距离排序"、"现场记录位置"用)。
+"""往模拟器的模拟定位来源里放一个位置(测试"按距离排序"、"现场记录"用)。
 用法: python -I mock.py setup                            先给 adb shell 模拟定位的许可, 再重建并启用 gps、network 两个测试来源, 打开位置服务
       python -I mock.py <gps|network> <纬度 WGS-84> <经度 WGS-84> [精度米] [距现在多少秒前]
       python -I mock.py enable <gps|network> true|false      启用/停用一个来源

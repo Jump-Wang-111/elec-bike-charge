@@ -75,15 +75,15 @@ object Locator {
     suspend fun locate(context: Context, settleMs: Long = 0L, onFix: (Fix) -> Unit): LocateFailure? {
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val existing = CANDIDATES.filter { it in lm.allProviders }
-        if (existing.isEmpty()) return LocateFailure("这台设备没有定位功能")
+        if (existing.isEmpty()) return LocateFailure("这台手机没有定位功能")
         if (!isLocationEnabled(lm)) {
-            return LocateFailure("手机的位置服务没有开启，取不到位置",
+            return LocateFailure("手机的定位功能没有打开，取不到位置",
                 LocateAction.OPEN_LOCATION_SETTINGS, "打开位置设置")
         }
         val waiting = existing.filter { lm.isProviderEnabled(it) }
         if (waiting.isEmpty()) {
             val closed = existing.joinToString("、") { "${label(it)} 已关闭" }
-            return LocateFailure("定位来源都被关闭了（$closed）", LocateAction.OPEN_LOCATION_SETTINGS, "打开位置设置")
+            return LocateFailure("定位方式都关掉了（$closed）", LocateAction.OPEN_LOCATION_SETTINGS, "打开位置设置")
         }
         return coroutineScope {
             val queue = Channel<Pair<String, Location?>>(Channel.UNLIMITED)
@@ -100,7 +100,7 @@ object Locator {
                 val (p, loc) = withTimeoutOrNull(left) { queue.receive() } ?: break
                 pending.remove(p)
                 if (loc == null) {
-                    notes += "${label(p)} 没有给出结果"
+                    notes += "${label(p)} 没有取到位置"
                     continue
                 }
                 // 这个结果有多旧, 两个时间都看, 取更旧的: elapsedRealtimeNanos 是单调时钟(系统建议用它算时间差),
@@ -109,7 +109,7 @@ object Locator {
                     (SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos) / 1_000_000,
                     System.currentTimeMillis() - loc.time)
                 if (ageMs > MAX_AGE_MS) {
-                    notes += "${label(p)} 只给出了 ${ageMs / 1000} 秒前的旧结果"
+                    notes += "${label(p)} 只有 ${ageMs / 1000} 秒前的旧位置"
                     continue
                 }
                 val fix = Fix(
@@ -136,7 +136,7 @@ object Locator {
             }
             if (best != null) null
             else {
-                val parts = notes + pending.map { "${label(it)} 没有结果" }
+                val parts = notes + pending.map { "${label(it)} 没有取到位置" }
                 LocateFailure("${WAIT_MS / 1000} 秒内没有取到位置（${parts.joinToString("；")}）")
             }
         }

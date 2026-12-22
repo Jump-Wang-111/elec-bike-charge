@@ -31,7 +31,7 @@ class Store(context: Context) {
         return try {
             parseStoredFixes(text)
         } catch (e: Exception) {
-            android.util.Log.w("EvCharge", "本机存的现场记录读不出来, 当作还没有记录", e)
+            android.util.Log.w("EvCharge", "手机里存的现场记录读不出来，当作还没有记录", e)
             emptyMap<String, PileFix>() to 0L
         }
     }
@@ -55,7 +55,7 @@ class Store(context: Context) {
             val version = o.getString("version")
             version to parseSchoolPileArray(o.getJSONArray("piles").toString())
         } catch (e: Exception) {
-            android.util.Log.w("EvCharge", "本机存的全校名单读不出来, 当作还没有取到过", e)
+            android.util.Log.w("EvCharge", "手机里存的全校名单读不出来，当作还没有取到过", e)
             null
         }
     }

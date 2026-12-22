@@ -85,28 +85,28 @@ private val GidRe = Regex("[0-9A-F]{16}")
 
 /** 把一份名单(JSON 数组的文字, 每项 {gid, name, lat, lng, address})读成对象。任何一处格式不对都抛异常, 不悄悄跳过 */
 internal fun parseSchoolPileArray(text: String): List<SchoolPile> {
-    val a = try { JSONArray(text) } catch (e: Exception) { throw IllegalStateException("名单格式异常") }
+    val a = try { JSONArray(text) } catch (e: Exception) { throw IllegalStateException("名单格式不对") }
     val seen = HashSet<String>()
     return List(a.length()) { i ->
-        val o = a.optJSONObject(i) ?: throw IllegalStateException("名单格式异常")
+        val o = a.optJSONObject(i) ?: throw IllegalStateException("名单格式不对")
         val gid = o.optString("gid")
-        if (!GidRe.matches(gid) || !seen.add(gid)) throw IllegalStateException("名单格式异常")
+        if (!GidRe.matches(gid) || !seen.add(gid)) throw IllegalStateException("名单格式不对")
         val lat = o.optDouble("lat")
         val lng = o.optDouble("lng")
         val name = o.optString("name")
-        if (name.isEmpty() || !lat.isFinite() || !lng.isFinite()) throw IllegalStateException("名单格式异常")
+        if (name.isEmpty() || !lat.isFinite() || !lng.isFinite()) throw IllegalStateException("名单格式不对")
         SchoolPile(gid = gid, name = name, lat = lat, lng = lng, address = o.optString("address"))
     }
 }
 
 /** 把 GET /piles 的回应读成一份名单。服务器说了原因时原样带出来 */
 internal fun parseSchoolPiles(text: String): SchoolPiles {
-    val o = try { JSONObject(text) } catch (e: Exception) { null } ?: throw IllegalStateException("名单格式异常")
+    val o = try { JSONObject(text) } catch (e: Exception) { null } ?: throw IllegalStateException("名单格式不对")
     if (!o.optBoolean("ok")) throw IllegalStateException(o.optString("msg").ifEmpty { "服务器没有说明原因" })
     val version = o.optString("version")
-    val arr = o.optJSONArray("piles") ?: throw IllegalStateException("名单格式异常")
+    val arr = o.optJSONArray("piles") ?: throw IllegalStateException("名单格式不对")
     val piles = parseSchoolPileArray(arr.toString())
-    if (version.isEmpty() || piles.isEmpty()) throw IllegalStateException("名单格式异常")
+    if (version.isEmpty() || piles.isEmpty()) throw IllegalStateException("名单格式不对")
     return SchoolPiles(version, piles)
 }
 
@@ -304,7 +304,7 @@ fun SchoolScreen(
                 val ov = overview
                 val sub = when {
                     piles.isEmpty() -> ""             // 名单还没有: 原因写在名单的那一行里
-                    ov == null && loadingOverview -> overviewRetrying ?: "正在获取 ${piles.size} 台的空闲数…"
+                    ov == null && loadingOverview -> overviewRetrying ?: "正在查询 ${piles.size} 台桩的空闲数…"
                     ov == null -> "没有取到空闲数：${overviewError ?: "未知原因"}"
                     else -> {
                         val free = piles.count { val s = ov[it.gid]; s != null && s.online && (s.free ?: 0) > 0 }
@@ -312,7 +312,7 @@ fun SchoolScreen(
                         val missing = piles.count { ov[it.gid] == null }
                         buildString {
                             append("共 ${piles.size} 台，有空闲的 $free 台，离线 $offline 台")
-                            if (missing > 0) append("，平台没有返回 $missing 台")
+                            if (missing > 0) append("，平台没给出其中 $missing 台的状态")
                             append(" · 更新于 ")
                             append(SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(overviewAt ?: 0)))
                         }
@@ -322,8 +322,8 @@ fun SchoolScreen(
                     // 名单: 还没有取到过(正在取 / 没取到)、这次没有更新(用的是手里那一份, 写明是几点的)、正常时不显示。
                     // 取不到或没有更新时可以点"重试"
                     val (pileLine, pileLineRed) = when {
-                        !hasServer && piles.isNotEmpty() -> "没有配置服务器地址：现在用的是本机存着的名单（${fmtMinute(pilesAt)} 取到的）" to false
-                        !hasServer -> "没有配置服务器地址：取不到全校名单" to true
+                        !hasServer && piles.isNotEmpty() -> "还没有填服务器地址，现在用的是 ${fmtMinute(pilesAt)} 存在手机里的名单" to false
+                        !hasServer -> "还没有填服务器地址，取不到全校名单" to true
                         piles.isEmpty() && pilesLoading -> "正在取全校名单…" to false
                         piles.isEmpty() -> "全校名单没有取到：${pilesError ?: "未知原因"}" to true
                         pilesError != null -> "全校名单没有更新：$pilesError（显示的是 ${fmtMinute(pilesAt)} 取到的名单）" to true
@@ -362,9 +362,9 @@ fun SchoolScreen(
                     val (fixLine, fixLineRed) = when {
                         // 没有配置地址时没有去取; 本机存着上一次取到的记录时, 用的仍然是那一份
                         !hasServer && withFix > 0 ->
-                            "没有配置令牌服务地址：现在用的是本机存着的现场记录（$withFix 台，${fmtMinute(fixesAt)} 取到的）" to false
+                            "还没有填服务器地址，现在用的是 ${fmtMinute(fixesAt)} 存在手机里的现场记录（$withFix 台）" to false
                         !hasServer ->
-                            "没有配置令牌服务地址：取不到现场记录的位置，现在用的都是平台登记的（可能不准）" to false
+                            "还没有填服务器地址，取不到现场记录的位置，现在用的是平台登记的位置（可能不准）" to false
                         fixesError != null && fixesAt > 0 ->
                             "现场记录的位置没有更新：$fixesError（用的是 ${fmtMinute(fixesAt)} 取到的）" to true
                         fixesError != null ->
@@ -489,7 +489,7 @@ private fun StatusChip(status: NearbyStatus?) {
         status == null -> Triple("—", IdleBg, IdleFg)
         !status.online -> Triple("离线", IdleBg, IdleFg)
         (status.free ?: 0) > 0 -> Triple("空闲 ${status.free}/${status.total}", FreeBg, FreeFg)
-        else -> Triple("满员 ${status.total}", IdleBg, IdleFg)
+        else -> Triple("已满 ${status.total}", IdleBg, IdleFg)
     }
     Surface(color = bg, shape = RoundedCornerShape(10.dp)) {
         Text(text, color = fg, fontSize = 12.sp, fontWeight = FontWeight.Bold,
@@ -569,7 +569,7 @@ private fun SchoolRow(
                         Text("位置来自现场记录：${fix.topText}", fontSize = 12.sp, color = FreeFg)
                         fix.restText?.let { Text(it, fontSize = 12.sp, color = Color.Gray) }
                         if (fix.tied) {
-                            Text("记录不一致：最多和第二多的两组一样多，需要更多人记录", fontSize = 12.sp, color = ErrRed)
+                            Text("记录不一致：前两组记录数一样多，需要更多人记录", fontSize = 12.sp, color = ErrRed)
                         }
                     } else {
                         Text("平台登记的位置，可能不准。${pile.address}", fontSize = 12.sp, color = Color.Gray)
@@ -607,7 +607,7 @@ private fun SchoolRow(
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     if (inMyList) {
-                        Text("已在主列表里", fontSize = 13.sp, color = Color.Gray,
+                        Text("已在我的桩里", fontSize = 13.sp, color = Color.Gray,
                             modifier = Modifier.padding(start = 4.dp))
                     } else {
                         TextButton(onClick = onAdd) { Text("加入我的桩", color = FreeFg) }

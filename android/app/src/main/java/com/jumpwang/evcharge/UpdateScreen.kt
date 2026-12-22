@@ -56,7 +56,7 @@ private val UpdGray = Color(0xFF5B6B7F)
 private val UpdPanel = Color(0xFFF7F8FA)
 
 private const val UPDATE_NOTE =
-    "安装包来自你配置的令牌服务，传输不加密。下载完成后 App 会先核对文件的校验值和签名，再交给 Android 系统安装。"
+    "安装包来自你填的服务器，传输不加密。下载完成后，App 会先核对文件的校验值和签名，再交给 Android 系统安装。"
 private const val INSTALL_PERMISSION_NOTE =
     "安装新版本需要你允许“充电桩速查”安装应用。这是 Android 系统的权限，只对这一个 App 生效。\n" +
         "点“去允许”会打开系统的设置页，打开“允许来自此来源的应用”后再回到这里。"
@@ -165,7 +165,7 @@ fun UpdateScreen(store: Store, baseUrl: String, onDismiss: () -> Unit) {
                 when (val j = job) {
                     JobState.None, is JobState.Available -> {
                         if (j is JobState.Available && j.received > 0) {
-                            Text("上次下到 ${fmtMB(j.received)}，点“继续下载”从断点接着下。", fontSize = 13.sp, color = UpdGray)
+                            Text("上次已下载 ${fmtMB(j.received)}，点“继续下载”接着下。", fontSize = 13.sp, color = UpdGray)
                             Spacer(Modifier.height(8.dp))
                             Button(onClick = ::startDownload, colors = accent) { Text("继续下载") }
                             TextButton(onClick = ::cancelUpdate) { Text("取消这次更新") }
@@ -191,8 +191,8 @@ fun UpdateScreen(store: Store, baseUrl: String, onDismiss: () -> Unit) {
                             Spacer(Modifier.height(6.dp))
                             Text(
                                 if (j.waitingSec != null)
-                                    "中途断开 ${j.breaks} 次，${j.waitingSec} 秒后再接着下。最近一次的原因：$err"
-                                else "中途断开 ${j.breaks} 次，正在从已收到的部分接着下。最近一次的原因：$err",
+                                    "中途断了 ${j.breaks} 次，${j.waitingSec} 秒后继续下。最近一次原因：$err"
+                                else "中途断了 ${j.breaks} 次，正在接着已下载的部分继续下。最近一次原因：$err",
                                 fontSize = 13.sp, color = UpdRed,
                             )
                         }
@@ -201,7 +201,7 @@ fun UpdateScreen(store: Store, baseUrl: String, onDismiss: () -> Unit) {
                     }
 
                     is JobState.Paused -> {
-                        Text("已暂停，收到 ${fmtMB(j.received)} / ${fmtMB(rel.size)}", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text("已暂停，已下载 ${fmtMB(j.received)} / ${fmtMB(rel.size)}", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(10.dp))
                         Button(onClick = ::startDownload, colors = accent) { Text("继续下载") }
                         TextButton(onClick = ::cancelUpdate) { Text("取消这次更新") }
@@ -210,7 +210,7 @@ fun UpdateScreen(store: Store, baseUrl: String, onDismiss: () -> Unit) {
                     is JobState.GaveUp -> {
                         Text("连续 ${Updater.MAX_TRIES} 次没有下完，先停下了。最后一次的原因：${j.message}", fontSize = 13.sp, color = UpdRed)
                         Spacer(Modifier.height(4.dp))
-                        Text("已收到 ${fmtMB(j.received)} / ${fmtMB(rel.size)}，点“继续下载”从断点接着下。", fontSize = 13.sp)
+                        Text("已下载 ${fmtMB(j.received)} / ${fmtMB(rel.size)}，点“继续下载”接着下。", fontSize = 13.sp)
                         Spacer(Modifier.height(10.dp))
                         Button(onClick = ::startDownload, colors = accent) { Text("继续下载") }
                         TextButton(onClick = ::cancelUpdate) { Text("取消这次更新") }
@@ -252,7 +252,7 @@ fun UpdateScreen(store: Store, baseUrl: String, onDismiss: () -> Unit) {
                     }
 
                     is JobState.Installing -> Text(
-                        "已经交给 Android 系统的安装器。请在那个窗口里点“更新”；点了取消会回到这里。",
+                        "已经交给 Android 系统的安装界面。请在那个窗口里点“更新”；点了取消会回到这里。",
                         fontSize = 13.sp, color = UpdGray,
                     )
 

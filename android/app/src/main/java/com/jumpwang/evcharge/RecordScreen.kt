@@ -70,8 +70,8 @@ private sealed class RecState {
 
 /** 这次定位能不能用来上传; 不能时返回原因 */
 private fun uploadBlocker(fix: Fix, hasServer: Boolean): String? = when {
-    !hasServer -> "还没有配置令牌服务地址，不能上传。请回到首页，点右上角的设置，填上地址"
-    fix.accuracyM == Float.POSITIVE_INFINITY -> "系统没有给出这次定位的精度，不能上传。请到露天处再试一次"
+    !hasServer -> "还没有填服务器地址，不能上传。请回到首页，点右上角的“设置”填上地址"
+    fix.accuracyM == Float.POSITIVE_INFINITY -> "这次定位没有精度信息，不能上传。请到露天处再试一次"
     fix.accuracyM > FIX_MAX_ACC_M -> "精度约 ${fix.accuracyM.toInt()} 米，超过 ${FIX_MAX_ACC_M.toInt()} 米，不能上传。请到露天处、离开车棚顶再试一次"
     else -> null
 }
@@ -158,7 +158,7 @@ fun RecordScreen(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("现场记录位置", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text("现场记录", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, contentDescription = "关闭") }
             }
             Column(
@@ -172,10 +172,10 @@ fun RecordScreen(
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
                         Text("请先走到这台桩旁边，最好在露天处（楼房和车棚顶会挡住卫星信号）。", fontSize = 13.sp)
                         Spacer(Modifier.height(6.dp))
-                        Text("点“开始定位”：这台手机会把当时的位置作为这台桩的位置。这一步不发送任何东西。", fontSize = 13.sp)
+                        Text("点“开始定位”：手机会先记下你现在的位置作为这台桩的位置，这一步不会上传任何数据。", fontSize = 13.sp)
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "点“上传”：这个位置才会发到服务器。之后所有人的 App 里，这台桩都显示在这里，并显示你填的名字（可以不填）。",
+                            "点“上传”：才会把这个位置发到服务器。之后大家的 App 里这台桩都会显示在这个位置，并显示你填的名字（选填）。",
                             fontSize = 13.sp)
                         Spacer(Modifier.height(6.dp))
                         Text(
@@ -190,7 +190,7 @@ fun RecordScreen(
                     fontSize = 12.sp, color = RecGray)
                 if (!hasServer) {
                     Spacer(Modifier.height(6.dp))
-                    Text("还没有配置令牌服务地址：现在可以定位，但是不能上传。请回到首页，点右上角的设置，填上地址",
+                    Text("还没有填服务器地址：现在可以先定位，但不能上传。请回到首页，点右上角的“设置”填上地址",
                         fontSize = 13.sp, color = RecRed)
                 }
                 OutlinedTextField(
@@ -256,7 +256,7 @@ fun RecordScreen(
 
                     is RecState.Done -> {
                         val r = s.result
-                        Text("✓ 已上传。这台桩最多的一组有 ${r.n} 条（含这一条），位置取这一组的平均，${r.byText}。",
+                        Text("✓ 已上传。目前最多的一组有 ${r.n} 条（含这条），取这组的平均位置，${r.byText}。",
                             fontSize = 14.sp, color = FreeFg, fontWeight = FontWeight.Bold)
                         r.restText?.let {
                             Spacer(Modifier.height(4.dp))
@@ -264,7 +264,7 @@ fun RecordScreen(
                         }
                         if (r.tied) {
                             Spacer(Modifier.height(4.dp))
-                            Text("记录不一致：最多和第二多的两组一样多，现在取的是先记录的那一组。需要更多人再记。",
+                            Text("记录不一致：前两组记录数一样多，目前采用先记的那一组，需要更多人记录。",
                                 fontSize = 13.sp, color = RecRed)
                         }
                         Spacer(Modifier.height(10.dp))
@@ -274,7 +274,7 @@ fun RecordScreen(
                     is RecState.UploadFailed -> {
                         Text("上传没有成功：${s.message}。这次的位置还留着，可以再点一次上传。", fontSize = 13.sp, color = RecRed)
                         Spacer(Modifier.height(8.dp))
-                        Button(onClick = { doUpload(s.fix) }, colors = accent) { Text("再试一次上传") }
+                        Button(onClick = { doUpload(s.fix) }, colors = accent) { Text("重新上传") }
                         TextButton(onClick = ::startLocate) { Text("重新定位") }
                     }
                 }
@@ -326,30 +326,30 @@ fun FixHelpScreen(onDismiss: () -> Unit) {
 /** 说明页的文字(标题, 段落)。改这里的文字时, 上面记录页面按钮旁边的说明也要对应 */
 private val FIX_HELP_SECTIONS = listOf(
     "为什么要有这个功能" to listOf(
-        "充电平台登记的桩位置很多不准。全校 52 台里有 23 台登记在学校外面，其余的也常常差几十米。",
-        "“现场记录位置”让你站在桩旁边，用手机的定位把这台桩的真实位置记下来。",
+        "充电平台登记的桩位置很多不准。2026-11-25 核对时，全校 52 台里有 23 台登记在学校外面，其余的也常常差几十米。",
+        "“现场记录”让你站在桩旁边，用手机的定位把这台桩的真实位置记下来。",
     ),
     "怎么记" to listOf(
         "1. 走到桩旁边，最好在露天处。",
-        "2. 在这台桩的页面点“记录位置”，再点“开始定位”。最多等 14 秒。",
+        "2. 在这台桩的页面点“记录这台桩的位置”，再点“开始定位”。最多等 14 秒。",
         "3. 精度不超过 50 米时“上传”才可以点，页面上会显示这次的精度。",
         "4. 想留名就填上名字（选填），再点“上传”。每个人记的都保留。",
     ),
     "上传了什么" to listOf(
         "只有四项：桩的编号、你当时的位置坐标、定位精度、你填的名字（选填）。服务器另外记下收到的时间。",
-        "不上传：手机号、微信、手机型号、充电平台的账号和令牌。",
-        "名字会显示给所有使用这个 App 的人。名字是自己填的，不验证身份。不想留名就留空，这条记录显示为“未署名”。",
+        "不上传：手机号、微信、手机型号、充电平台的账号。",
+        "名字会显示给所有使用这个 App 的人。名字是自己填的，不验证身份。不想留名就留空，这条记录显示为“没留名”。",
         "名字记在这台手机上，下次上传时自动填上，可以随时改。",
         "服务器能看到你的网络地址和请求时间，任何服务器都能看到这两样。传输不加密（HTTP）。",
-        "平时“按距离排序”用到的位置只在这台手机上计算。只有你在记录页面点了“上传”才会发送。",
+        "平时“按距离排序”只在你的手机上算距离，不会把位置发出去；只有你在“现场记录”页面点了“上传”才会发送位置。",
     ),
     "多条记录怎么定位置" to listOf(
-        "每台桩的记录按位置分组：相距不超过 30 米的记录算一组。记录最多的一组就是这台桩的位置，取这一组的平均位置；其它组里的记录不采用，名字也不列出。",
+        "每台桩的记录按位置分组：相距不超过 30 米的记录算一组。记录最多的一组就是这台桩的位置，取这一组的平均位置；其他组里的记录不采用，名字也不列出。",
         "界面上写明最多的一组有几条、谁提供的，另外还有几条没有采用、离得有多远。",
         "两组一样多时取先记录的那一组，并标出“记录不一致”，需要更多人再记。",
     ),
     "记错了怎么办" to listOf(
-        "记录不会自动删除。记错了，名字填错了，或者桩挪走了，请告诉维护这个 App 的同学，由他在服务器上删除那一条。",
+        "记录不会自动删除。如果记错了、名字填错了，或者桩挪走了，请告诉维护这个 App 的同学，让他在服务器上删掉那一条。",
     ),
     "服务器是谁的" to listOf(
         "由维护这个 App 的同学自己搭建，不是充电平台或学校的官方服务器。",

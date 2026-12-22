@@ -76,8 +76,8 @@ def card_states():
         y1 = btn_y[j + 1] if j + 1 < len(btn_y) else 10 ** 6
         region = [n[0] for n in ts if y - 80 <= n[3] < y1 - 80]
         out.append((region[0] if region else '',
-                    next((t for t in region if t.startswith(('空闲 ', '满员 '))), ''),
-                    next((t for t in region if '正在重试' in t or '刷新失败' in t or '点击右上角刷新按钮' in t), '')))
+                    next((t for t in region if t.startswith(('空闲 ', '已满 '))), ''),
+                    next((t for t in region if '正在重试' in t or '刷新失败' in t or '点右上角刷新' in t), '')))
     return out
 
 
@@ -146,7 +146,7 @@ while time.time() - t0 < 900:
         installer = True
         break
     for t in texts():
-        if '正在下载' in t or '中途断开' in t or '没有下完' in t or '对不上' in t or '已下载' in t:
+        if '正在下载' in t or '中途断了' in t or '没有下完' in t or '对不上' in t or '已下载' in t:
             if t != last_progress:
                 last_progress = t
                 print('   %5.0f 秒  %s' % (time.time() - t0, t[:70]), flush=True)

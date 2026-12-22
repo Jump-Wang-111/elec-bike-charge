@@ -134,7 +134,7 @@ const val SCHOOL_OPERATOR = "100664"
 
 /** 没有位置权限时, 说明位置会不会被发送的一句话(与 RecordScreen、说明页里写的一致) */
 internal const val LOCATION_PRIVACY_NOTE =
-    "按距离排序用的位置只在这台手机上计算，不会发送出去；只有你在“记录位置”页面点了“上传”，当时的位置才会发到服务器"
+    "按距离排序只在手机上算距离，不会把位置传出去。只有在“现场记录”页面点“上传”，当时的位置才会发到服务器"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -211,7 +211,7 @@ fun App() {
             putState(id, st)
             try {
                 if (store.relayUrl.isEmpty()) {
-                    throw NetworkException("还没有配置服务器地址，请先在右上角的设置里填写")
+                    throw NetworkException("还没有填服务器地址，请先点右上角的“设置”填写")
                 }
                 // 按规则重试时, 在卡片上写明第几次、原因
                 val listener = Api.RetryListener { n, wait, why ->
@@ -317,21 +317,21 @@ fun App() {
         val note = if (withNote) LOCATION_PRIVACY_NOTE else ""
         return when {
             !deniedBefore && deniedNow ->
-                LocateFailure("没有位置权限（刚才选择了不允许），无法$purpose。$note", LocateAction.ASK_PERMISSION, "再次申请")
+                LocateFailure("需要位置权限才能$purpose，你刚才选了不允许。$note", LocateAction.ASK_PERMISSION, "再次申请")
             deniedBefore && deniedNow ->
                 LocateFailure(
-                    (if (Build.VERSION.SDK_INT >= 30) "没有位置权限（刚才的询问被关掉了，没有选择），无法$purpose。"
-                     else "没有位置权限（这次也没有允许），无法$purpose。") + note,
+                    (if (Build.VERSION.SDK_INT >= 30) "需要位置权限才能$purpose，你刚才关掉了弹窗、还没有选择。"
+                     else "需要位置权限才能$purpose，这次也没有允许。") + note,
                     LocateAction.ASK_PERMISSION, "再次申请")
             deniedBefore ->
                 LocateFailure(
-                    "没有位置权限，并且系统不会再弹出询问，无法$purpose。" +
-                        "请到系统设置里，在这个应用的权限中开启“位置”",
+                    "没有位置权限，系统也不会再弹窗了，没法$purpose。" +
+                        "请到系统设置里，打开这个应用的“位置”权限",
                     LocateAction.OPEN_APP_SETTINGS, "打开设置")
             else ->
                 LocateFailure(
-                    "没有位置权限，无法$purpose。可以点“再次申请”向系统再申请一次；" +
-                        "系统不再弹出询问的话，到系统设置里，在这个应用的权限中开启“位置”。$note",
+                    "没有位置权限，没法$purpose。你可以点“再次申请”；" +
+                        "如果系统不再弹窗，请到系统设置里打开这个应用的“位置”权限。$note",
                     LocateAction.ASK_PERMISSION, "再次申请", LocateAction.OPEN_APP_SETTINGS, "打开设置")
         }
     }
@@ -367,7 +367,7 @@ fun App() {
      * 结果只交给调用方, 不动首页和全校页共用的提示条(记录页面自己显示原因和能做的事)
      */
     suspend fun locateForRecording(onFix: (Fix) -> Unit): LocateFailure? {
-        val denied = askLocationPermission("记录桩的位置", withNote = false)
+        val denied = askLocationPermission("记录位置", withNote = false)
         if (denied != null) return denied
         return try {
             Locator.locate(context, REC_SETTLE_MS) { f -> fix = f; onFix(f) }
@@ -389,7 +389,7 @@ fun App() {
             .mapNotNull { it.gid }
             .distinct()
         if (gids.isEmpty()) return null
-        if (store.relayUrl.isEmpty()) return "没有配置服务器地址"
+        if (store.relayUrl.isEmpty()) return "还没有填服务器地址"
         return try {
             val table = Api.fetchDeviceLocations(store.relayUrl, gids)
             // 等待期间列表可能变化, 所以按 GID 逐个补全, 再按 id 写回。坐标放进新的 Station 对象再写回列表,
@@ -416,7 +416,7 @@ fun App() {
      */
     suspend fun loadFixes() {
         if (store.relayUrl.isEmpty()) {
-            fixesError = null          // 没有配置地址, 所以没有去取; 全校页上另外写明"没有配置服务器地址"
+            fixesError = null          // 没有配置地址, 所以没有去取; 全校页上另外写明"还没有填服务器地址"
             return
         }
         try {
@@ -428,7 +428,7 @@ fun App() {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            fixesError = e.message ?: "取现场记录失败"
+            fixesError = e.message ?: "获取现场记录失败"
         }
     }
 
@@ -457,7 +457,7 @@ fun App() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                schoolPilesError = e.message ?: "取全校名单失败"
+                schoolPilesError = e.message ?: "获取全校名单失败"
             }
             schoolPilesRetrying = null
             loadingPiles = false
@@ -489,9 +489,9 @@ fun App() {
                     "。先点右上角的刷新，App 取回每台桩的信息之后才能查到它们的位置"
                 } else ""
                 locateFailure = LocateFailure(if (coordError != null) {
-                    "取桩的位置没有成功（$coordError），列表里没有一台有位置信息，无法按距离排序$hint"
+                    "获取桩的位置失败（$coordError），列表里都没有位置信息，没法按距离排序$hint"
                 } else {
-                    "列表里的桩都没有位置信息，无法按距离排序$hint"
+                    "列表里的桩都没有位置信息，没法按距离排序$hint"
                 })
                 return@launch
             }
@@ -555,7 +555,7 @@ fun App() {
             return
         }
         if (store.relayUrl.isEmpty()) {
-            Toast.makeText(context, "查看位置需要令牌服务，请先在设置里填写地址", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "查看位置需要服务器地址，请先去设置里填写", Toast.LENGTH_SHORT).show()
             return
         }
         if (locatingStation != null) return
@@ -688,7 +688,7 @@ fun App() {
                         color = Color(0xFFFFE9E9),
                     ) {
                         Text(
-                            "服务器上的令牌已过期，暂时查不了状态。服务器会定期换成新令牌，稍后点右上角刷新再试（点这里重新刷新）",
+                            "服务器上的令牌已过期，暂时查不了状态。服务器会定期更新令牌，请稍后点这里或右上角刷新",
                             color = Color(0xFFCC3322),
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                             fontSize = 14.sp,
@@ -742,7 +742,7 @@ fun App() {
                                 else fix?.let { f -> stationDistance(st.station.withFix(stFix), f) }
                                     ?.let { "距离 ${Geo.formatDistance(it)}" } ?: noPositionText(st),
                                 // 有现场记录时写明是谁提供的
-                                fixNote = stFix?.let { "位置来自现场记录（${it.namesText ?: "${it.n} 条未署名"}）" },
+                                fixNote = stFix?.let { "位置来自现场记录（${it.namesText ?: "${it.n} 条没留名"}）" },
                                 // 有编号的桩才能记录位置(上传用的是桩编号)
                                 onRecord = recordAction(st.station),
                             )
@@ -997,7 +997,7 @@ fun StationCard(
                             shape = RoundedCornerShape(10.dp)) {
                             Text(
                                 if (st.freeCount > 0) "空闲 ${st.freeCount}/${st.totalCount}"
-                                else "满员 ${st.totalCount}",
+                                else "已满 ${st.totalCount}",
                                 color = if (st.freeCount > 0) FreeFg else IdleFg,
                                 fontSize = 12.sp, fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -1020,7 +1020,7 @@ fun StationCard(
             val channels = st.snapshot?.channels
             if (channels == null) {
                 Text(
-                    st.error ?: st.retrying ?: "点击右上角刷新按钮加载状态…",
+                    st.error ?: st.retrying ?: "点右上角刷新查看当前状态…",
                     fontSize = 13.sp,
                     color = when {
                         st.error != null -> Color(0xFFCC3322)
@@ -1200,7 +1200,7 @@ fun SettingsDialog(store: Store, onOpenUpdate: () -> Unit, onSave: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = relay, onValueChange = { relay = it },
-                    label = { Text("服务器地址（令牌服务）") },
+                    label = { Text("服务器地址") },
                     singleLine = true,
                 )
                 Text(
@@ -1234,7 +1234,7 @@ fun SettingsDialog(store: Store, onOpenUpdate: () -> Unit, onSave: () -> Unit) {
                     TextButton(onClick = onOpenUpdate) { Text("更新到 ${newRelease.versionName}", fontSize = 13.sp) }
                 }
                 Text(
-                    "每次打开 App 时会自动向令牌服务查询一次有没有新版本。查询只取版本号，不发送手机上的信息。",
+                    "每次打开 App 时会自动向服务器查询一次有没有新版本。查询只取版本号，不发送手机上的信息。",
                     fontSize = 12.sp, color = Color(0xFF8A919F),
                 )
                 Spacer(Modifier.height(10.dp))
@@ -1266,12 +1266,12 @@ fun AddStationDialog(store: Store, onDone: (QrCode) -> Unit, onDismiss: () -> Un
         error = null
         info = null
         if (q == null) {
-            error = "不是充电桩二维码（或未能识别），请选择充电桩面板二维码的照片"
+            error = "不是充电桩二维码（或没识别出来），请选择充电桩面板二维码的照片"
             return
         }
         val dup = store.loadStations().find { it.qrDevice == q.code && it.qrType == q.type }
         if (dup != null) {
-            info = "该充电桩已添加过：「${dup.name}」"
+            info = "这台充电桩已经加过了：「${dup.name}」"
         }
     }
 
@@ -1304,7 +1304,7 @@ fun AddStationDialog(store: Store, onDone: (QrCode) -> Unit, onDismiss: () -> Un
                 if (busy) { Spacer(Modifier.height(6.dp)); CircularProgressIndicator(Modifier.size(20.dp)) }
                 qr?.let {
                     Spacer(Modifier.height(6.dp))
-                    Text(if (it.type == QrCode.TYPE_CHANNEL) "识别成功：插口码 ${it.code}（属于一台充电桩）" else "识别成功：设备码 ${it.code}",
+                    Text(if (it.type == QrCode.TYPE_CHANNEL) "识别成功：插口码 ${it.code}（对应一台充电桩）" else "识别成功：设备码 ${it.code}",
                          color = FreeFg, fontWeight = FontWeight.Bold)
                 }
                 info?.let {
@@ -1321,18 +1321,21 @@ fun AddStationDialog(store: Store, onDone: (QrCode) -> Unit, onDismiss: () -> Un
             TextButton(
                 onClick = {
                     val q = qr ?: return@TextButton
+                    if (store.relayUrl.isEmpty()) {            // 没填地址: 单独提示, 不混进下面"没能通过平台核实"那句里
+                        error = "还没有填服务器地址，请先点右上角的“设置”填写"
+                        return@TextButton
+                    }
                     busy = true
                     error = null
                     Thread {
                         try {
-                            if (store.relayUrl.isEmpty()) throw IllegalStateException("还没有配置服务器地址，请先在右上角的设置里填写")
                             kotlinx.coroutines.runBlocking {
                                 Api.deviceByQr(store.relayUrl, q.code, q.type)  // 经服务器向平台核实: 这个码对应的充电桩真实存在
                             }
                             onDone(q)
                         } catch (e: Exception) {
                             error = if (e is TokenExpiredException) "服务器上的令牌已过期，请稍后再添加"
-                            else "平台查无此设备（${e.message}）"
+                            else "没能通过平台核实这个码（${e.message}）"
                             busy = false
                         }
                     }.start()
