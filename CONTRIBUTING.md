@@ -158,6 +158,16 @@ CI 通过、有人评审之后再合并。报告问题时，在仓库的 issue �
 
    测过的那一个文件才是放进 Release 的。
 
+   建 Release 用 `tools/github_release.py`，本机没有装 `gh` 也能做：
+
+   ```
+   python -I tools/github_release.py v<版本名> --notes <说明文件> --asset dist/release-<版本名>/evcharge-<版本名>.apk --asset dist/release-<版本名>/evcharge-<版本名>.apk.sha256
+   ```
+
+   不带 `--run` 时只核对，加 `--run` 才执行。它要求远程 `main` 最新的 CI 已经通过；先建草稿、上传并核对，全部通过才发布，
+   最后把安装包从公开的地址下载回来再核对一遍。它用的凭据就是 `git push` 用的那一份。
+   `SECURITY.md` 里写的“私下报告漏洞”也是它顺手确认打开的。
+
 ### 服务端
 
 先提交改动。然后在本机的项目根目录运行：
