@@ -2,7 +2,7 @@
 """续期: 让充电小程序重新登录一次, 由 mitmproxy 截获新令牌并推送给令牌服务(capture.py、push_token.py)。
 本文件只负责触发和判定结果。由 evcharge-renew.timer 每 20 分钟触发一次。
 
-规则(用户 2026-11-30 定, 见契约文档第二十二节):
+规则(用户 2026-11-30 定, 见契约文档第二章"续期"):
   定期更换  定时器(evcharge-renew.timer)每 20 分钟触发一次, 每一次触发都换令牌。不判断"离上一次成功多久了"
             (2026-11-30 实测: 加上"不到 20 分钟就跳过"的判断后, 因为令牌总比这一次运行开始晚十几秒写入, 每隔一次就被跳过,
             实际成了 40 分钟一换; 令牌 30 分钟过期, 每个周期有约 10 分钟没有可用令牌)
@@ -274,7 +274,7 @@ def _failure_body(ops, outcomes, age):
     for i, o in enumerate(outcomes, 1):
         lines.append("  第 %d 次: %s%s" % (i, NAMES.get(o.code, o.code), (" -- " + o.detail) if o.detail else ""))
     lines += ["", "之后服务器仍然每 20 分钟试一次, 恢复以后会再发一封\"已恢复\"。",
-              "排查用的命令见 docs/事故复盘与机制契约.md 第十节的\"运维\"。"]
+              "排查用的命令见 docs/事故复盘与机制契约.md 第八章\"服务器上的运维命令\"。"]
     return "\n".join(lines)
 
 
