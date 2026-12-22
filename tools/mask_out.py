@@ -16,8 +16,8 @@
        敏感字段后面的值: token、openId、authorization、password、secret、key、sign 后面跟着 : 或 = 的那个值;
        "Bearer …"                                              <值略>
        长的随机串: 20 位以上、由字母数字和 + = _ - 组成, 并且不是"小写的名字用 - _ . 连起来"的样子;
-                  带 / 的串里有大写字母或 + = 的(像 base64)      <长随机串>
-     路径、文件名、单元名、时间戳、普通的词保持原样。安装脚本打印的"微信 4.1.13.29"是版本号, 不当成地址。
+                  带 / 的串里有 + 或 = 的, 或者大写、小写、数字都有的(像 base64)     <长随机串>
+     路径、文件名(包括带大写字母的, 例如 server/README.md)、单元名、时间戳、普通的词保持原样。安装脚本打印的"微信 4.1.13.29"是版本号, 不当成地址。
   4. 做完再查一遍: 已知的值或它们的片段还留在结果里, 就不输出。
 每次运行之前先用编造的值把上面的规则自检一遍, 自检不过就不输出任何东西。
 只在标准错误里打印每一类换了几处, 不打印被换掉的内容。
@@ -150,9 +150,9 @@ def mask(text, values, frags, ports):
         return '<长随机串>'
     text = TOKENISH.sub(long1, text)
 
-    def long2(m):                                   # 带 / 的: 路径都是小写的, 不换; 有大写字母的像 base64, 换
-        s = m.group(0)
-        if s.islower() or '/' not in s:
+    def long2(m):                                   # 带 / 的: 路径里也会有大写字母(server/README.md), 所以只在像 base64 时才换
+        s = m.group(0)                              # (有 + 或 =; 或者大写、小写、数字都有)
+        if '/' not in s or s.islower() or not ('+' in s or '=' in s or (re.search(r'[A-Z]', s) and re.search(r'[a-z]', s) and re.search(r'\d', s))):
             return s
         n['长随机串'] = n.get('长随机串', 0) + 1
         return '<长随机串>'
@@ -210,6 +210,7 @@ def selftest(report=None):
         ('Authorization: Bearer ab/cd+EF12345678901234', ['ab/cd+EF12345678901234']),
         ('sha256 0123456789abcdef0123456789abcdef', ['0123456789abcdef0123456789abcdef']),
         ('IPv6 2001:db8::1 结束', ['2001:db8::1']),
+        ('x=' + 'qZ7' + '/Lm4Pn6Rb8Tc2Wf5Hg9jK', ['qZ7/Lm4Pn6Rb8Tc2Wf5Hg9jK']),      # 带 / 的 base64: 大写、小写、数字都有
     ]
     for line, secrets in gone:
         out, _ = mask(line, values, frags, ports)
@@ -230,6 +231,8 @@ def selftest(report=None):
         '微信 4.1.13.29 已安装',
         '03:42:50 host python3[517707]: RESULT=renewed_ok',
         '访问密钥 32 位(没有显示), root:mitm 640',
+        '换入 README.md CHANGELOG.md LICENSE, /opt/evcharge/README.md 一致',
+        'server/README.md 里相对于 server/ 的 data/',
     ]
     for line in stay:
         out, _ = mask(line, values, frags, ports)
