@@ -1,5 +1,8 @@
-# 每次推送和每次拉取请求都跑: 服务器端的四个自检(之后核对 /tmp 里没有留下东西)、脚本里的路径核对、构建一次 App、演练部署工具和安装脚本。
-# 服务器端的脚本只用本机回环地址和临时目录; 演练用假的 systemctl 等命令, 不连任何服务器。
+# 每次推送和每次拉取请求都跑: 服务器端的四个自检(之后核对 /tmp 里没有留下东西)、脚本里的路径核对、构建一次 App、
+# 演练部署工具和安装脚本、文档的链接核对、打码工具的自检。
+# 服务器端的脚本只用本机回环地址和临时目录; 演练用假的 systemctl 等命令, 不连任何服务器; 自检用编造的值, 不读凭据文件。
+# 2026-12-22 把四个第三方 action 从 checkout v4、setup-python v5、setup-java v4、setup-android v3 升级到当时的最新主版本
+# (旧版本跑在已经弃用的 Node 20 上)。升级之前的 2026-12-22 第一次 CI 三个任务全部通过, 是可以对照的基线。
 name: CI
 
 on:
@@ -11,8 +14,8 @@ jobs:
     name: 服务器端自检
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.10'
       - name: 脚本里按位置算出来的路径都存在
@@ -44,15 +47,15 @@ jobs:
     name: App 构建
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         with:
-          # 这个 action 的 v3 默认装 tools 和 platform-tools 两个包, 现在的 sdkmanager 找不到 tools(2026-12-05 第一次 CI 停在这里;
-          # 它的 v4 默认值里也去掉了 tools)。这里只写 platform-tools: 构建要用的平台(android-35)和构建工具(34.0.0)不在这里列,
+          # 2026-12-05 第一次 CI 停在这里: 当时用的 v3 默认装 tools 和 platform-tools 两个包, 现在的 sdkmanager 找不到 tools(v4 的默认值里没有它)。
+          # 这里只写 platform-tools: 构建要用的平台(android-35)和构建工具(34.0.0)不在这里列,
           # 由 Android Gradle 插件按 build.gradle.kts 自己装, 这一步负责接受许可——版本只在 Gradle 文件里写一处
           packages: 'platform-tools'
       # 仓库里没有地图瓦片包(README"构建"): 这一步只确认代码能构建, 构建出来的包里没有离线地图, 不是可以发布的包
@@ -64,7 +67,7 @@ jobs:
     name: 部署工具演练
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: 同步工具（换入、回滚、失败时自动回滚）
         run: |
           git ls-files server > /tmp/server_files.txt
@@ -74,3 +77,8 @@ jobs:
       - name: 安装脚本（十二步的顺序、中途停下、重新运行；不运行任何真的系统命令）
         # server/setup/install.py 里"执行命令的那一层"在演练里整个换成假的, 文件和目录是真的(在 /tmp 下); 所以不会动 CI 机器上的用户、包和服务
         run: sudo python3 tests/tools/rehearse_install.py "$PWD" /tmp/server_files.txt
+      - name: 文档里的链接和反引号里的仓库路径都指向存在的文件
+        # 只含入库内容的克隆里, 被 .gitignore 挡着的路径(密钥、服务器上才有的数据)不存在: 工具把它们单独列出来, 不算问题
+        run: python3 -I tools/doc_links.py
+      - name: 读服务器的输出之前用的打码工具：用编造的值自检（不读凭据文件）
+        run: python3 -I tools/mask_out.py --selftest

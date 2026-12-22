@@ -61,6 +61,9 @@
 - GitHub 上的公开仓库重建并推送（2026-12-22）：`main` 和标签 `v1.3.4`。重建后第一次 CI 三个任务全部通过；打开了“私下报告漏洞”；
   发布 `v1.3.4` 的 Release（不带离线地图的安装包和它的 `.sha256`，发布之后从公开地址下载回来核对过）（契约文档第八章、第九章）
 - 新增 `tools/github_release.py`（在 GitHub 上建 Release、上传文件、确认“私下报告漏洞”开着；默认只核对，`--run` 才执行，先建草稿、核对之后才发布）（2026-12-22）
+- CI 的两个改动（2026-12-22）：四个第三方 action 升级到最新的主版本（actions/checkout v7、actions/setup-python v7、actions/setup-java v6、
+  android-actions/setup-android v4，原来是 v4、v5、v4、v3）；“部署工具演练”任务里加上文档的链接核对（`tools/doc_links.py`）和打码工具的自检
+  （`tools/mask_out.py --selftest`）。新加的两步在只含入库内容的克隆里、Windows 和 WSL 各跑过一遍
 
 ## [1.3.4] - 2026-12-04
 
