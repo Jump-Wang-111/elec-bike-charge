@@ -51,6 +51,7 @@ python -I tools/check_public.py --staged
 
 最后一条检查暂存的内容里有没有密钥、密码、内网地址这类不该公开的值。它只报告出现在哪个文件，不显示内容，退出码 0 才提交。
 它要读取本机的 `config/secrets.json`，没有的话照 `config/secrets.example.json` 复制一份、填上占位的值就能跑。
+改了文档之后，再跑 `python -I tools/doc_links.py`。它核对文档里的链接和反引号里写的仓库路径是不是都指向存在的文件。
 
 改了 `tools/sync_server.py`，要再跑同步工具的演练（`tests/tools/rehearse_sync.py`）。
 改了 `server/setup/install.py`，要再跑安装脚本的演练（`tests/tools/rehearse_install.py`）。
@@ -168,6 +169,14 @@ python -I tools/sync_server.py --run
 
 第一条只核对，第二条才同步。同步会备份、等安全窗口、换入文件、重启受影响的服务并检查，不通过就回滚。
 做法和回滚命令见 `docs/服务端部署.md` 的“更新服务端”。
+
+看服务器的输出之前先打码，让原始输出直接进管道、不落到文件里：
+
+```
+python -I tools/vps.py run "<命令>" | python -I tools/mask_out.py - -
+```
+
+`tools/mask_out.py` 把服务器地址、密码、密钥、邮箱账号这类值换成占位，每次运行前先自检。做法写在它的开头。
 
 ### 全校名单
 
