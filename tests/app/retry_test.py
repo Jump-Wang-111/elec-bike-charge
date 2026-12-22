@@ -463,7 +463,7 @@ def s_502():
     seen, el, ok = watch(done, 40)
     reasons = retry_reasons(seen)
     check(ok, '平台不通(模拟平台断开连接): 服务器回 502, App 重试; 平台恢复后成功', '%.1f 秒 %s' % (el, sorted(retry_numbers(seen))))
-    check(reasons and all('HTTP 502' in r for r in reasons), '重试的那一行写了"服务器回 HTTP 502"(读到的每一行都是)', str(reasons)[:120])
+    check(reasons and all('HTTP 502' in r for r in reasons), '重试的那一行写了"服务器返回异常，HTTP 502"(读到的每一行都是)', str(reasons)[:120])
     a = actions(since(PLOG, m), OVERVIEW)
     check([x[1] for x in a] == ['502'] * 3 + ['200'], 'App 收到 502、502、502, 第 4 次 200: 看到 502 才重试', str(a))
     ml = since(MLOG, mm)

@@ -118,7 +118,8 @@ object Api {
             val reason = try {
                 val (code, text) = call.await()
                 if (!retry || code !in RETRY_CODES) return code to text
-                "服务器回 HTTP $code（${messageOf(text)}）"
+                val why = messageOf(text)          // 服务器给的说明; 没有说明时只写状态码。说明放在句尾的括号里: 界面上"正在重试"的那一行只取第一个括号之前的部分(retryLine)
+                if (why.isEmpty()) "服务器返回异常，HTTP $code" else "服务器返回异常，HTTP $code（$why）"
             } catch (e: IOException) {
                 transportReason(e, deadline)
             } finally {
@@ -127,7 +128,7 @@ object Api {
             coroutineContext.ensureActive()          // 被取消时从这里抛出 CancellationException, 不再重试
             if (!retry) throw NetworkException(reason)
             if (attempt >= WAITS_SEC.size) {
-                throw NetworkException("已重试 $attempt 次，还是不行。最后一次的原因：$reason（一共用了 ${elapsedSec(start)} 秒）")
+                throw NetworkException("已重试 $attempt 次，还是不行。最后一次的原因：$reason，一共用了 ${elapsedSec(start)} 秒")
             }
             val waitMs = WAITS_SEC[attempt] * 1000 + Random.nextLong(0, 500)
             if (System.nanoTime() + waitMs * 1_000_000 >= deadline) {
@@ -147,7 +148,7 @@ object Api {
         enqueue(object : Callback {
             override fun onResponse(call: Call, response: Response) {
                 try {
-                    val text = response.body?.string() ?: throw IOException("服务器没有返回内容（HTTP ${response.code}）")
+                    val text = response.body?.string() ?: throw IOException("服务器没有返回内容，HTTP ${response.code}")
                     cont.resume(response.code to text)
                 } catch (e: IOException) {
                     cont.resumeWithException(e)          // 读正文时出错: 应答没传完
@@ -271,13 +272,13 @@ object Api {
         val o = try {
             JSONObject(text)
         } catch (e: Exception) {
-            throw IllegalStateException("服务器返回的内容不是 JSON（HTTP $code）：${text.take(80)}")
+            throw IllegalStateException("服务器返回的内容格式不对，HTTP $code：${text.take(80)}")
         }
         if (code != 200) {
-            throw NetworkException(o.optString("msg").ifEmpty { "服务器返回 HTTP $code" })
+            throw NetworkException(o.optString("msg").ifEmpty { "服务器返回异常，HTTP $code" })
         }
         val p = o.optJSONObject("platform")
-            ?: throw IllegalStateException("服务器的应答里没有平台的回答（HTTP $code）：${text.take(80)}")
+            ?: throw IllegalStateException("服务器回复里没有充电平台的数据，HTTP $code：${text.take(80)}")
         when (p.optString("code")) {
             "00" -> return p
             "02" -> throw TokenExpiredException("服务器上的令牌已过期")   // 平台明确判定，事实
@@ -313,7 +314,7 @@ object Api {
         val (code, text) = exchange(req, retry = true, onRetry)
         if (code != 200) {
             val msg = try { JSONObject(text).optString("msg") } catch (e: Exception) { "" }
-            throw NetworkException(msg.ifEmpty { "服务器返回 HTTP $code" })
+            throw NetworkException(msg.ifEmpty { "服务器返回异常，HTTP $code" })
         }
         val devices = try { JSONObject(text).optJSONObject("devices") } catch (e: Exception) { null }
             ?: throw IllegalStateException("位置表格式不对")
@@ -336,11 +337,11 @@ object Api {
     suspend fun fetchFixes(baseUrl: String, onRetry: RetryListener = NO_RETRY_LISTENER): Map<String, PileFix> {
         val (code, text) = exchange(Request.Builder().url(relayUrl(baseUrl, "/fixes")).get().build(), retry = true, onRetry)
         if (code == 404) {
-            throw NetworkException("服务器没有这个接口（HTTP 404）：服务器还没有更新到带现场记录的版本")
+            throw NetworkException("服务器还没升级，暂不支持现场记录，HTTP 404")
         }
         if (code != 200) {
             val msg = try { JSONObject(text).optString("msg") } catch (e: Exception) { "" }
-            throw NetworkException(msg.ifEmpty { "服务器返回 HTTP $code" })
+            throw NetworkException(msg.ifEmpty { "服务器返回异常，HTTP $code" })
         }
         return try {
             parseFixes(text)
@@ -367,7 +368,7 @@ object Api {
         val (code, text) = exchange(req, retry = false)
         if (code != 200) {
             val msg = try { JSONObject(text).optString("msg") } catch (e: Exception) { "" }
-            throw NetworkException(msg.ifEmpty { "服务器返回 HTTP $code" })
+            throw NetworkException(msg.ifEmpty { "服务器返回异常，HTTP $code" })
         }
         return try {
             parseUploadedFix(gid, text)
@@ -380,11 +381,11 @@ object Api {
     suspend fun fetchLatestRelease(baseUrl: String, onRetry: RetryListener = NO_RETRY_LISTENER): AppRelease? {
         val (code, text) = exchange(Request.Builder().url(relayUrl(baseUrl, "/app/latest")).get().build(), retry = true, onRetry)
         if (code == 404) {
-            throw NetworkException("服务器没有这个接口（HTTP 404）：服务器还没有更新到带应用更新功能的版本")
+            throw NetworkException("服务器还没升级，暂不支持应用更新，HTTP 404")
         }
         if (code != 200) {
             val msg = try { JSONObject(text).optString("msg") } catch (e: Exception) { "" }
-            throw NetworkException(msg.ifEmpty { "服务器返回 HTTP $code" })
+            throw NetworkException(msg.ifEmpty { "服务器返回异常，HTTP $code" })
         }
         return try {
             parseLatestRelease(text)
@@ -406,11 +407,11 @@ object Api {
         val (code, text) = exchange(b.build(), retry = true, onRetry)
         if (code == 304) return null
         if (code == 404) {
-            throw NetworkException("服务器没有这个接口（HTTP 404）：服务器还没有更新到带全校名单的版本")
+            throw NetworkException("服务器还没升级，暂不支持全校名单，HTTP 404")
         }
         if (code != 200) {
             val msg = try { JSONObject(text).optString("msg") } catch (e: Exception) { "" }
-            throw NetworkException(msg.ifEmpty { "服务器返回 HTTP $code" })
+            throw NetworkException(msg.ifEmpty { "服务器返回异常，HTTP $code" })
         }
         return try {
             parseSchoolPiles(text)

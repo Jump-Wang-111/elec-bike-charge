@@ -324,7 +324,7 @@ fun SchoolScreen(
                     val (pileLine, pileLineRed) = when {
                         !hasServer && piles.isNotEmpty() -> "还没有填服务器地址，现在用的是 ${fmtMinute(pilesAt)} 存在手机里的名单" to false
                         !hasServer -> "还没有填服务器地址，取不到全校名单" to true
-                        piles.isEmpty() && pilesLoading -> "正在取全校名单…" to false
+                        piles.isEmpty() && pilesLoading -> "正在查询全校名单…" to false
                         piles.isEmpty() -> "全校名单没有取到：${pilesError ?: "未知原因"}" to true
                         pilesError != null -> "全校名单没有更新：$pilesError（显示的是 ${fmtMinute(pilesAt)} 取到的名单）" to true
                         else -> "" to false

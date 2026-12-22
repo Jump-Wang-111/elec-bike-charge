@@ -405,7 +405,7 @@ fun App() {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            e.message ?: "获取位置失败"
+            e.message ?: "没有取到位置"
         }
     }
 
@@ -428,7 +428,7 @@ fun App() {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            fixesError = e.message ?: "获取现场记录失败"
+            fixesError = e.message ?: "没有取到现场记录"
         }
     }
 
@@ -457,7 +457,7 @@ fun App() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                schoolPilesError = e.message ?: "获取全校名单失败"
+                schoolPilesError = e.message ?: "没有取到全校名单"
             }
             schoolPilesRetrying = null
             loadingPiles = false
@@ -489,7 +489,7 @@ fun App() {
                     "。先点右上角的刷新，App 取回每台桩的信息之后才能查到它们的位置"
                 } else ""
                 locateFailure = LocateFailure(if (coordError != null) {
-                    "获取桩的位置失败（$coordError），列表里都没有位置信息，没法按距离排序$hint"
+                    "取不到桩的位置（$coordError），列表里都没有位置信息，没法按距离排序$hint"
                 } else {
                     "列表里的桩都没有位置信息，没法按距离排序$hint"
                 })
@@ -564,7 +564,7 @@ fun App() {
             try {
                 // 一次请求带上本机列表里所有还缺坐标的桩(目标桩一定在其中)
                 val err = ensureCoordinates()
-                if (err != null) Toast.makeText(context, "获取位置失败：$err", Toast.LENGTH_LONG).show()
+                if (err != null) Toast.makeText(context, "取不到位置：$err", Toast.LENGTH_LONG).show()
                 val now = stations.firstOrNull { it.station.id == s.id }?.station?.withFix(fixes[s.gid])
                 if (now?.lat != null && now.lng != null) mapTarget = now
                 else if (err == null) {

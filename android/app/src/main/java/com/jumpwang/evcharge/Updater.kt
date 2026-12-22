@@ -400,18 +400,18 @@ object Updater {
             resp.use { r ->
                 fun reason() = try { JSONObject(r.body?.string() ?: "").optString("msg") } catch (e: Exception) { "" }
                 if (r.code == 403 || r.code == 404 || r.code == 416) {
-                    return Fetch.Stop(reason().ifEmpty { "服务器返回错误（HTTP ${r.code}）" })
+                    return Fetch.Stop(reason().ifEmpty { "服务器返回异常，HTTP ${r.code}" })
                 }
                 if (r.code != 200 && r.code != 206) {
-                    return Fetch.Retry(reason().ifEmpty { "服务器返回错误（HTTP ${r.code}）" })
+                    return Fetch.Retry(reason().ifEmpty { "服务器返回异常，HTTP ${r.code}" })
                 }
                 if (from > 0 && r.code != 206) {
-                    return Fetch.Stop("试图从第 $from 个字节接着下载，但服务器返回错误（HTTP ${r.code}）")
+                    return Fetch.Stop("试图从第 $from 个字节接着下载，但服务器返回异常，HTTP ${r.code}")
                 }
                 if (from == 0L && r.code != 200) {
-                    return Fetch.Stop("请求下载完整安装包，但服务器返回错误（HTTP ${r.code}）")
+                    return Fetch.Stop("请求下载完整安装包，但服务器返回异常，HTTP ${r.code}")
                 }
-                val body = r.body ?: return Fetch.Stop("服务器没有返回安装包内容（HTTP ${r.code}）")
+                val body = r.body ?: return Fetch.Stop("服务器没有返回安装包内容，HTTP ${r.code}")
                 val total = if (r.code == 206) r.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: -1L
                 else body.contentLength()
                 if (total != rel.size) {
