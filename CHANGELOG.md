@@ -17,6 +17,9 @@
   回别的（02、用户不存在或已注销、该设备不支持计量模式……）仍然不能用，不推送。`capture.py`、`verify_capture.py` 改用它，`renew.py` 每次把验证的结果写一行进日志，
   `tools/sync_server.py` 里 `token_probe.py` 算作换了就要重启代理的文件。新增自检 `selftest_token_probe.py`（35 项，Windows 和 WSL 里各跑过一遍），CI 的“服务器端自检”里加了这一步。
   实验还看到：`getNearDevice.do`、`userMainPage.do` 对无效的令牌同样回 02；不带令牌的请求不受验证用的桩离线的影响，所以 `netcheck.py` 不用改（契约文档第二章“续期”、`docs/API文档.md`）
+- 这 8 个文件同步到服务器（2026-12-22，北京时间 23:54）：在安全窗口里重启 `evcharge-mitm`，重启后的健康检查通过；备份在 `/opt/evcharge/backup/sync-20261222-235400/`。
+  在服务器上跑 `selftest_token_probe.py`、`selftest_push.py`、`selftest_renew.py` 全过；用换进去的 `token_probe.py` 对真实平台把新规则的几条分支各走了一遍，结果都和规则一致；
+  换入之后第一次定时续期（UTC 16:20）的结果是 `RESULT=renewed_ok`，日志里有“验证: code=00 查询成功”（契约文档第八章“部署服务器端的改动”）
 - 做这个实验时顺带看了一眼插口状态（2026-12-22 午夜）：在线的 52 台桩只有“空闲”和“充电中”两种状态的插口，没有 `O`、`D`，所以“`O`、`D` 算不算空闲”仍然要等白天再看；
   “空闲数只数 `I`”又对了一遍，47 台的空闲数和平台自己的 `freeChannel` 全部相同（契约文档第十一章）
 - journal 里剩下的 4 行含访问密钥的记录：用户 2026-12-22 决定接受现状（只有 root 能读），不删日志，也不换密钥（契约文档第十一、十二章）
